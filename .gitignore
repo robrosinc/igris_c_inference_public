@@ -1,0 +1,9 @@
+.vscode/
+
+*.png
+*.svg
+build*/
+install*/
+log/
+logs/
+.pixi/
