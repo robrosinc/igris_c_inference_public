@@ -82,10 +82,16 @@ it defaults to `wxyz` for backward compatibility. Set it to `xyzw` for motion
 files exported by the current Isaac Lab motion exporter. ROS motion payload
 quaternions use WXYZ and are not affected by this ONNX-only setting.
 
-Motion-reference terms default to `params.heading_alignment: raw`. Set it to
-`initial` to latch the first current robot-to-reference yaw and rotate later
-reference orientations by that fixed offset. Command reset clears the latch;
-joint, position, velocity, height, and action fields are unaffected.
+ONNX motion-reference terms default to `params.heading_alignment: raw` and may
+select `initial` to latch a fixed robot-to-reference yaw offset. ROS terms align
+heading automatically at startup and recovery. Remove `heading_alignment`,
+`on_stale`, and `resume_on_fresh` from ROS command parameters.
+ROS windows use timestamp-based policy-rate resampling, not publisher sample
+counts. The bones profile uses five frames with stride five at 50 Hz (400 ms).
+`source.params.smoothing_time_constant_ms` defaults to 0 (disabled).
+`params.current_joint_positions: {signal: direct_targets, names: [Joint_Wrist_Yaw_Left], frame: oldest}`
+exports direct targets from the same snapshot; `frame` may be `current` or `oldest`.
+See the [README](../README.md) for metadata compatibility and timing diagnostics.
 
 History configured on an observation term stores values after each observation
 has been computed, so stored orientations use the robot pose from their own
@@ -99,10 +105,12 @@ Source types are validated by the selected command. A velocity command does
 not accept ONNX, for example, and exits at startup instead of silently using a
 different interpretation.
 
-`params.on_stale` controls stale source behavior. The bundled motion-reference
-profiles use `hold_last`, which keeps inference running with the latest valid
-command history and current robot state when a live source freezes. `reject`
-aborts that policy step instead. Velocity commands also support `zero`.
+ROS motion-reference terms always hold the latest history after
+`stale_after_ms` (default 100) without unique input. Recovery pads history with
+the new pose, zeros reference velocities and relatches heading. Session changes
+also recover immediately; timely source timestamp gaps do not reset heading.
+ONNX sources retain `params.on_stale: reject` (default) or `hold_last`.
+Velocity commands also support `zero`.
 
 ## `observation.yaml`
 

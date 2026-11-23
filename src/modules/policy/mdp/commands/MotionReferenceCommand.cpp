@@ -103,19 +103,18 @@ public:
     CheckKeys(params,
               {"anchor_body", "heading_alignment", "stale_after_ms", "on_stale",
                "history_length", "history_stride", "history_order",
-               "components"},
+               "components", "current_joint_positions"},
               where + ".params");
+    live_source_ = config["source"]["type"].as<std::string>() == "ros";
+    if (live_source_ && (params["on_stale"] || params["heading_alignment"]))
+      throw std::runtime_error(where +
+          ": remove on_stale and heading_alignment for ROS sources; "
+          "holding references, recovery and heading alignment are automatic");
     anchor_body_ = params["anchor_body"]
                        ? params["anchor_body"].as<std::string>()
                        : "base_link";
     if (anchor_body_.empty())
       throw std::runtime_error(where + ".params.anchor_body must not be empty");
-    heading_alignment_.configure(
-        params["heading_alignment"]
-            ? params["heading_alignment"].as<std::string>()
-            : "raw",
-        where + ".params.heading_alignment");
-
     // With the default one-frame window, observation terms may own history.
     // Their stored orientations remain relative to the robot pose at each
     // observation update. Command-owned history instead evaluates every
@@ -143,6 +142,32 @@ public:
           where +
           ": history_order must be oldest_to_newest or newest_to_oldest");
 
+    // Export pass-through joints from the same source snapshot as the window.
+    // By default ROS uses the newest frame and ONNX uses the window start.
+    // Delayed live preview windows can instead align targets to their oldest
+    // frame, independently of the configured output packing order.
+    current_at_front_ = config["source"]["type"].as<std::string>() == "onnx";
+    if (params["current_joint_positions"]) {
+      const auto current = params["current_joint_positions"];
+      CheckKeys(current, {"signal", "names", "frame"},
+                where + ".params.current_joint_positions");
+      const std::string frame = current["frame"]
+                                    ? current["frame"].as<std::string>()
+                                    : "current";
+      if (frame == "oldest")
+        current_at_front_ = true;
+      else if (frame != "current")
+        throw std::runtime_error(
+            where + ".params.current_joint_positions.frame must be current or oldest");
+      current_signal_ = Required<std::string>(current, "signal", where);
+      if (current_signal_.empty() || current_signal_ == this->name())
+        throw std::runtime_error(
+            where +
+            ": current joint signal must have a distinct non-empty name");
+      current_joints_.names = ReadNames(
+          current["names"], where + ".params.current_joint_positions.names");
+    }
+
     const int stale_ms =
         params["stale_after_ms"] ? params["stale_after_ms"].as<int>() : 100;
     if (stale_ms <= 0)
@@ -150,7 +175,8 @@ public:
                                ".params.stale_after_ms must be positive");
     stale_after_ = std::chrono::milliseconds(stale_ms);
     const std::string onStale =
-        params["on_stale"] ? params["on_stale"].as<std::string>() : "reject";
+        live_source_ ? "hold_last" :
+        (params["on_stale"] ? params["on_stale"].as<std::string>() : "reject");
     if (onStale == "reject")
       stale_behavior_ = StaleBehavior::Reject;
     else if (onStale == "hold_last")
@@ -210,18 +236,26 @@ public:
                                  ": names is not valid for this field");
       components_.push_back(std::move(component));
     }
+    const auto orientation_count =
+        std::count_if(components_.begin(), components_.end(),
+                      [](const Component &component) {
+                        return component.field == Field::AnchorOrientation;
+                      });
+    heading_alignment_.configure(
+        live_source_ ? (orientation_count > 0 ? "initial" : "raw") :
+        (params["heading_alignment"] ? params["heading_alignment"].as<std::string>() : "raw"),
+        where + ".params.heading_alignment");
     if (heading_alignment_.requiresLatch()) {
-      const auto orientation_count =
-          std::count_if(components_.begin(), components_.end(),
-                        [](const Component &component) {
-                          return component.field == Field::AnchorOrientation;
-                        });
       if (orientation_count != 1)
         throw std::runtime_error(
             where + ".params.heading_alignment requires exactly one "
                     "anchor_orientation component");
     }
     source_ = createMotionReferenceSource(config["source"], context, where);
+    source_current_at_front_ = config["source"]["type"].as<std::string>() == "onnx";
+    if (live_source_) {
+      source_->configureResume(stale_after_, history_capacity_);
+    }
   }
 
   bool start() override { return source_->start(); }
@@ -229,7 +263,9 @@ public:
   void reset() override {
     source_->reset();
     heading_alignment_.reset();
+    reference_epoch_ = 0;
   }
+
   void resetHeadingAlignment() override { heading_alignment_.reset(); }
 
   bool waitUntilReady(std::chrono::milliseconds timeout) override {
@@ -262,24 +298,20 @@ public:
                      step.status);
     };
 
-    // Multi-frame commands latch against the true current frame before asking
-    // an ONNX source for a forward window or a ROS source for recent history.
-    if (history_capacity_ > 1U && heading_alignment_.requiresLatch()) {
-      std::vector<MotionReferenceFrame> current;
-      if (!source_->frames(context.policyStep, 1, current) ||
-          current.size() != 1U)
-        throw std::runtime_error("command '" + name() +
-                                 "' lacks a current motion frame");
-      latch_heading(current.front());
-    }
-
     std::vector<MotionReferenceFrame> history;
     if (!source_->frames(context.policyStep, history_capacity_, history) ||
         history.size() != history_capacity_)
       throw std::runtime_error("command '" + name() +
                                "' lacks the configured motion history");
+    // Latch and encode the same atomic snapshot. A callback arriving between
+    // separate current/history reads must not pair a new window with old yaw.
+    const auto &current = source_current_at_front_ ? history.front() : history.back();
+    if (live_source_ && current.stream_epoch != reference_epoch_) {
+      heading_alignment_.reset();
+      reference_epoch_ = current.stream_epoch;
+    }
     if (heading_alignment_.requiresLatch())
-      latch_heading(history.front());
+      latch_heading(current);
 
     std::vector<const MotionReferenceFrame *> selected;
     selected.reserve(history_length_);
@@ -305,15 +337,40 @@ public:
         offset += value.size();
       }
     }
-    return {{name(), PolicySignal{std::move(output), {}}}};
+    SignalMap signals{{name(), PolicySignal{std::move(output), {}}}};
+    if (!current_signal_.empty()) {
+      const auto &current =
+          current_at_front_ ? history.front() : history.back();
+      signals.emplace(
+          current_signal_,
+          PolicySignal{componentValue(current_joints_, current,
+                                      IndexNames(current.joint_names, "joint"),
+                                      IndexNames(current.body_names, "body"),
+                                      step.status),
+                       current_joints_.names});
+    }
+    return signals;
   }
 
   SignalMap resetSignals() const override {
-    return {{name(), PolicySignal{Eigen::VectorXd::Zero(outputSize()), {}}}};
+    SignalMap signals{
+        {name(), PolicySignal{Eigen::VectorXd::Zero(outputSize()), {}}}};
+    if (!current_signal_.empty())
+      signals.emplace(
+          current_signal_,
+          PolicySignal{Eigen::VectorXd::Zero(static_cast<Eigen::Index>(
+                           current_joints_.names.size())),
+                       current_joints_.names});
+    return signals;
   }
 
   std::vector<SignalDescriptor> signalDescriptors() const override {
-    return {{name(), static_cast<int>(outputSize())}};
+    std::vector<SignalDescriptor> signals{
+        {name(), static_cast<int>(outputSize())}};
+    if (!current_signal_.empty())
+      signals.push_back(
+          {current_signal_, static_cast<int>(current_joints_.names.size())});
+    return signals;
   }
 
 private:
@@ -417,9 +474,11 @@ private:
         component.use_named_robot_frame
             ? worldFromFrame(state, component.robot_frame)
             : state.world_from_base;
-    const Eigen::Matrix3d robot_from_anchor = heading_alignment_.relative(
+    const Eigen::Matrix3d aligned_world_from_anchor = heading_alignment_.apply(
         world_from_robot,
         frame.world_from_body[body->second].toRotationMatrix());
+    const Eigen::Matrix3d robot_from_anchor =
+        world_from_robot.transpose() * aligned_world_from_anchor;
     Eigen::VectorXd output(6);
     output << robot_from_anchor(0, 0), robot_from_anchor(0, 1),
         robot_from_anchor(1, 0), robot_from_anchor(1, 1),
@@ -466,6 +525,12 @@ private:
   enum class StaleBehavior { Reject, HoldLast };
 
   std::string anchor_body_;
+  std::string current_signal_;
+  Component current_joints_;
+  bool current_at_front_{false};
+  bool source_current_at_front_{false};
+  bool live_source_{false};
+  uint64_t reference_epoch_{0};
   std::vector<Component> components_;
   std::unique_ptr<MotionReferenceSource> source_;
   ReferenceHeadingAlignment heading_alignment_;

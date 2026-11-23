@@ -3,7 +3,7 @@
 `igris_c_inference_public` runs configurable ONNX policies on IGRIS-C. A policy
 directory selects robot state processing, named command terms, observation
 terms, action processing, and the model itself. This release bundles the
-`gmt_v1.0.0` motion-tracking policy. The runtime also supports other policy
+`gmt_bones_v1.0.1_20261111` motion-tracking policy and the legacy `gmt_v1.0.0` profile. The runtime also supports other policy
 configurations with different command sources, ONNX inputs, and joint subsets.
 
 The bundled policy uses a 300 Hz control path and a 50 Hz policy path:
@@ -48,7 +48,7 @@ Test a new policy in simulation, mechanically support the robot, keep the
 emergency stop available, and verify joint names, scales, defaults, and output
 ranges before enabling motors.
 
-Disable the controller's gravity compensation in the IGRIS-C system
+For policy arm control, disable the controller's gravity compensation in the IGRIS-C system
 configuration, normally `/robros/configs/robot/robot.yaml`:
 
 ```yaml
@@ -60,6 +60,8 @@ igris_c:
 
 This is the robot controller file, not the policy directory's `robot.yaml`.
 Restart IGRIS-C through the normal robot procedure after changing it.
+For direct arm control, use the arm-only gravity compensation settings in the
+[bones profile guide](config/gmt_bones_v1.0.1_20261111/README.md).
 
 ## Build and run
 
@@ -100,7 +102,7 @@ the required human safety review:
 
 ```bash
 pixi run --locked run \
-  --config "$PWD/config/gmt_v1.0.0/params.yaml"
+  --config "$PWD/config/gmt_bones_v1.0.1_20261111/params.yaml"
 ```
 
 Run this command from the repository root. The bundled `params.yaml` uses DDS
@@ -112,7 +114,11 @@ source domain is set separately in `command.yaml`.
 
 ## Policy directories
 
-[`config/gmt_v1.0.0`](config/gmt_v1.0.0) is the bundled GMT motion-tracking policy.
+[`config/gmt_bones_v1.0.1_20261111`](config/gmt_bones_v1.0.1_20261111) is the
+current deployment profile. `params.yaml` uses policy arms and eight direct
+wrist/neck joints; `params_direct.yaml` selects 17 direct upper-body joints.
+The profile guide documents both modes and their controller settings.
+[`config/gmt_v1.0.0`](config/gmt_v1.0.0) remains available for the legacy model.
 Copy it to create a policy with its own model and configuration:
 
 ```text
@@ -213,13 +219,42 @@ expressed entirely relative to the current robot frame, matching
 `sonic_motion_reference`. Do not also configure observation history for an
 already-stacked command component.
 
-Both motion-reference commands accept `params.heading_alignment`. The default
-`raw` mode preserves source world orientations. `initial` latches the robot-to-
-reference yaw on the first successfully prepared current frame and applies
-that fixed world-yaw rotation to subsequent reference orientations. It removes
-an arbitrary world-heading offset without removing the motion's relative yaw,
-roll, or pitch trajectory. Resetting the command clears the latch. The same
-behavior applies to ONNX replay and ROS motion sources.
+ROS references are resampled at `policy.rate_hz` using device timestamps
+when available, otherwise producer Unix timestamps. The bones profile selects
+five samples at stride five: `[-400, -300, -200, -100, 0]` ms relative to the
+newest accepted sample. Startup requires the full 400 ms span. Quaternions use
+SLERP; velocities are blended in world coordinates before returning to the
+interpolated anchor frame. `source.params.smoothing_time_constant_ms` filters
+accepted source updates once (20 ms for the bones policy, 0 for direct targets).
+
+ROS streams automatically hold references after `stale_after_ms` (default 100)
+without a unique local input. Policy inference continues with live robot state.
+The first fresh sample after a stop reseeds the window with its pose and zero
+reference velocities. Session changes do the same immediately. Startup and
+recovery align reference yaw to current robot yaw, preserving subsequent turns.
+Source timestamp gaps alone do not trigger recovery. Remove `heading_alignment`,
+`on_stale`, and `resume_on_fresh` from ROS command parameters.
+
+`record_meta` must contain `frame_idx` and `unix_ms`; modern publishers also
+provide `session_id` and optionally `source_timestamp_ns` plus
+`source_session_id`. Session-less public teleop remains compatible: `unix_ms`
+serves as its frame identity, including after a producer frame-counter restart.
+Its clock must advance, and samples sharing a millisecond are treated as repeats.
+An explicit session/device timestamp is preferred for immediate restart detection
+and immunity to host-clock changes. Unstamped startup placeholders are ignored.
+Repeated/out-of-order samples are rejected before decoding joint/body arrays.
+
+`params.current_joint_positions` can export selected `names` under a separate
+`signal` from the same history snapshot. `frame: current` uses the newest ROS
+sample (ONNX window start); `frame: oldest` uses the chronological window start.
+The bones profile retains its separate unfiltered, latest-frame direct command.
+
+Every five seconds, source diagnostics report accepted Hz, history coverage,
+repeats, stops/resumes and p50/p95/p99/max arrival gaps, source gaps and producer
+publication age. These diagnostics do not measure ONNX inference duration.
+
+ONNX replay retains `heading_alignment: raw` (default) or `initial`, and
+`on_stale: reject` (default) or `hold_last`. Command reset clears yaw alignment.
 
 An unsupported source type is a configuration error and stops startup. See
 [`docs/WALK_TWIST.md`](docs/WALK_TWIST.md) for the DDS wire contract.
@@ -264,11 +299,9 @@ order:
 | Filtered motion reference | 468 | Six frames of joint positions, anchor height and orientation, body positions, and anchor velocities |
 
 The `filtered` command in [`command.yaml`](config/gmt_v1.0.0/command.yaml)
-uses six ROS frames with stride two, ordered oldest to newest. At the producer's
-100 Hz rate, the window spans ten frame intervals and requires 11 valid frames
-before the command is ready. `heading_alignment: initial` removes the initial
-world-yaw offset while preserving subsequent relative turns. Its stale-source
-behavior is `hold_last`.
+uses six policy-rate samples with stride two, ordered oldest to newest.
+At 50 Hz, the window spans 200 ms regardless of publisher rate. Heading alignment,
+stale-reference holding and recovery use the automatic ROS behavior above.
 
 The included `motion.onnx` is not used by this configuration: both command
 terms select `source.type: ros`. To replay recorded motion instead, change the
@@ -359,8 +392,7 @@ positions as a skeleton, without a robot mesh.
 - Put robot-specific serial frame definitions in `robot.yaml` rather than in
   generic observation code.
 
-Configuration is validated at startup. Motion-reference profiles use
-`on_stale: hold_last`, so a frozen source retains its latest history while
-policy inference continues with current robot state. `reject` remains
-available for deployments that require stale input to stop policy advancement.
+Configuration is validated at startup. ROS motion-reference profiles hold their
+latest history during source loss while inference continues with current robot
+state. ONNX replay retains configurable stale handling.
 See [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) for a compact field reference.

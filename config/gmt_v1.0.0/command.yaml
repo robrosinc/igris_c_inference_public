@@ -32,11 +32,9 @@ igris_c_inference_commands:
             Joint_Neck_Yaw, Joint_Neck_Pitch]
       params:
         anchor_body: base_link
-        heading_alignment: initial
         stale_after_ms: 100
-        on_stale: hold_last
         # Legacy motion_frame_stack: current plus five future frames, stride 2.
-        # ROS history is delayed by ten source frames, producing the equivalent
+        # ROS history spans ten policy ticks (200 ms at 50 Hz), producing the equivalent
         # six-frame oldest-to-newest window without the removed frame_offsets key.
         history_length: 6
         history_stride: 2
@@ -79,7 +77,6 @@ igris_c_inference_commands:
             Joint_Neck_Yaw, Joint_Neck_Pitch]
       params:
         stale_after_ms: 100
-        on_stale: hold_last
         components:
           - field: joint_position
             names: [Joint_Wrist_Yaw_Left, Joint_Wrist_Roll_Left, Joint_Wrist_Pitch_Left, Joint_Wrist_Yaw_Right, Joint_Wrist_Roll_Right, Joint_Wrist_Pitch_Right, Joint_Neck_Yaw, Joint_Neck_Pitch]
