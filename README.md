@@ -3,8 +3,9 @@
 `igris_c_inference_public` runs configurable ONNX policies on IGRIS-C. A policy
 directory selects robot state processing, named command terms, observation
 terms, action processing, and the model itself. This release bundles the
-`gmt_bones_v1.0.1_20261111` motion-tracking policy and the legacy `gmt_v1.0.0` profile. The runtime also supports other policy
-configurations with different command sources, ONNX inputs, and joint subsets.
+`gmt_v1.1.0` motion-tracking policy and the legacy `gmt_v1.0.0` profile. The
+runtime also supports other policy configurations with different command
+sources, ONNX inputs, and joint subsets.
 
 The bundled policy uses a 300 Hz control path and a 50 Hz policy path:
 
@@ -21,7 +22,23 @@ Command-source support belongs to each command term. The built-in
 `velocity_command` accepts DDS `WalkTwist`; `motion_reference` and
 `sonic_motion_reference` accept a ROS retarget stream or recorded motion ONNX.
 
+## Release notes
+
+### 1.1.0
+
+- Updated the motion-tracking model to a more stable version, packaged as
+  [`gmt_v1.1.0`](config/gmt_v1.1.0/README.md).
+- Added network settings for more stable communication.
+- Added motion streaming with timestamp-based history, reference holding on
+  input loss, and automatic recovery when fresh frames arrive.
+- Added direct joint overwrite support: wrist/neck control by default, with
+  an optional mode that also overwrites arm and waist-yaw targets.
+
 ## Safety
+
+**Use GMT v1.1.0 only with the `igris_c_teleop_public` version specified in the
+deployment manual, and follow the exact commands provided there. An
+incompatible version or incorrect command can cause sudden robot motion.**
 
 The node starts in `WAIT` and waits without a startup deadline for a valid
 LowState and RobotState. It then enters `IDLE` without publishing LowCmd. Once
@@ -61,7 +78,7 @@ igris_c:
 This is the robot controller file, not the policy directory's `robot.yaml`.
 Restart IGRIS-C through the normal robot procedure after changing it.
 For direct arm control, use the arm-only gravity compensation settings in the
-[bones profile guide](config/gmt_bones_v1.0.1_20261111/README.md).
+[GMT v1.1.0 profile guide](config/gmt_v1.1.0/README.md).
 
 ## Build and run
 
@@ -102,7 +119,7 @@ the required human safety review:
 
 ```bash
 pixi run --locked run \
-  --config "$PWD/config/gmt_bones_v1.0.1_20261111/params.yaml"
+  --config "$PWD/config/gmt_v1.1.0/params.yaml"
 ```
 
 Run this command from the repository root. The bundled `params.yaml` uses DDS
@@ -114,8 +131,8 @@ source domain is set separately in `command.yaml`.
 
 ## Policy directories
 
-[`config/gmt_bones_v1.0.1_20261111`](config/gmt_bones_v1.0.1_20261111) is the
-current deployment profile. `params.yaml` uses policy arms and eight direct
+[`config/gmt_v1.1.0`](config/gmt_v1.1.0) is the current deployment profile.
+`params.yaml` uses policy arms and eight direct
 wrist/neck joints; `params_direct.yaml` selects 17 direct upper-body joints.
 The profile guide documents both modes and their controller settings.
 [`config/gmt_v1.0.0`](config/gmt_v1.0.0) remains available for the legacy model.
@@ -220,12 +237,13 @@ expressed entirely relative to the current robot frame, matching
 already-stacked command component.
 
 ROS references are resampled at `policy.rate_hz` using device timestamps
-when available, otherwise producer Unix timestamps. The bones profile selects
-five samples at stride five: `[-400, -300, -200, -100, 0]` ms relative to the
-newest accepted sample. Startup requires the full 400 ms span. Quaternions use
+when available, otherwise producer Unix timestamps. The GMT v1.1.0 profile
+selects five samples at stride five: `[-400, -300, -200, -100, 0]` ms relative
+to the newest accepted sample. Startup requires the full 400 ms span. Quaternions use
 SLERP; velocities are blended in world coordinates before returning to the
 interpolated anchor frame. `source.params.smoothing_time_constant_ms` filters
-accepted source updates once (20 ms for the bones policy, 0 for direct targets).
+accepted source updates once (20 ms for the GMT v1.1.0 policy, 0 for direct
+targets).
 
 ROS streams automatically hold references after `stale_after_ms` (default 100)
 without a unique local input. Policy inference continues with live robot state.
@@ -247,7 +265,8 @@ Repeated/out-of-order samples are rejected before decoding joint/body arrays.
 `params.current_joint_positions` can export selected `names` under a separate
 `signal` from the same history snapshot. `frame: current` uses the newest ROS
 sample (ONNX window start); `frame: oldest` uses the chronological window start.
-The bones profile retains its separate unfiltered, latest-frame direct command.
+The GMT v1.1.0 profile retains its separate unfiltered, latest-frame direct
+command.
 
 Every five seconds, source diagnostics report accepted Hz, history coverage,
 repeats, stops/resumes and p50/p95/p99/max arrival gaps, source gaps and producer
@@ -329,7 +348,7 @@ but are not ONNX action outputs:
 | `joint_position` | 23 | `actions` from `policy.onnx` |
 | `motion_command` | 8 | `motion_command` ROS reference |
 
-The action order and gains are in [`action.yaml`](config/gmt_v1.0.0/action.yaml).
+The action order and gains are in [`action.yaml`](config/gmt_v1.1.0/action.yaml).
 The bundled profile uses `safe_joint_position` for the policy joints and
 `motion_command_action` for wrist and neck targets. Before low-level control,
 place the robot in a pose compatible with the reference. The node does not
@@ -337,11 +356,15 @@ perform a stand-to-motion interpolation.
 
 ### Live ROS motion reference
 
-Both command terms in the bundled [`command.yaml`](config/gmt_v1.0.0/command.yaml)
+Both command terms in the bundled [`command.yaml`](config/gmt_v1.1.0/command.yaml)
 subscribe to `/gmr/teleop/retarget_frame` on ROS domain `0` with best-effort
 QoS. The teleop producer defaults to ROS domain `91`, so start it with
 `--ros_domain_id 0` or change **both** `domain_id` entries in `command.yaml`
 to `91`. The robot DDS domain is configured separately in `params.yaml`.
+
+Use the teleop version and full launch command specified in the deployment
+manual. The following example shows the domain and namespace arguments for
+the bundled configuration:
 
 ```bash
 # From the igris_c_teleop_public repository, using the bundled robot namespace:
@@ -355,8 +378,11 @@ The ROS `std_msgs/msg/String` payload must contain `dof_pos`, `dof_vel`,
 position, anchor height, and velocity components used by the bundled policy.
 The `joint_names` lists in `command.yaml` describe the 31 incoming joint
 positions and velocities, including both wrist triplets and neck yaw/pitch.
-The `filtered` command maps 23 joints to the policy observation; the separate
-`motion_command` term maps the other eight joints to the output action.
+The `motion` command builds the policy reference from joint and body data;
+the separate `motion_command` term supplies direct joint position targets.
+By default, the action uses its first eight values for wrists and neck. The
+direct mode also applies arm and waist-yaw targets, for 17 joints total; see
+the [GMT v1.1.0 profile guide](config/gmt_v1.1.0/README.md).
 
 ### VR Motion Viewer
 

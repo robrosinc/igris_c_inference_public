@@ -1,19 +1,26 @@
-# gmt_bones_v1.0.1_20261111
+# gmt_v1.1.0
 
-The policy (`1109_gpu0_bones-noadapt`), motion commands
-subscribe to `/gmr/teleop/retarget_frame` on ROS domain 0 with best-effort QoS
-and depth 1. Reference history uses initial heading alignment and holds the last
-reference after 100 ms without updates.
+GMT v1.1.0 packages the more stable motion-tracking policy from the
+`1109_gpu0_bones-noadapt` export. Both motion command sources subscribe to
+`/gmr/teleop/retarget_frame` on ROS domain 0 with best-effort QoS and depth 1.
+Reference history uses initial heading alignment and holds the last reference
+after 100 ms without updates.
+
+**Use only the `igris_c_teleop_public` version specified in the deployment
+manual, and follow the exact commands provided there. An incompatible
+version or incorrect command can cause sudden robot motion.**
+
+See the repository [release notes](../../README.md#110) for the 1.1.0 changes.
 
 Run from the repository root with the external publisher active:
 
 ```bash
-pixi run --locked run --config config/gmt_bones_v1.0.1_20261111/params.yaml
+pixi run --locked run --config config/gmt_v1.1.0/params.yaml
 ```
 
 ## Model contract and arm modes
 
-The unchanged ONNX export uses `proprioception` (750 values) and
+The ONNX export uses `proprioception` (750 values) and
 `motion_reference` (485 values), with 23 action outputs. Control runs at 300 Hz
 and inference at 50 Hz. The reference window covers 400 ms (five samples, stride
 five); policy reference smoothing is 20 ms. Policy action LPF is 12.8 Hz.
@@ -29,7 +36,7 @@ matching hwc-gmt bones profile.
 Run the direct mode with:
 
 ```bash
-pixi run --locked run --config config/gmt_bones_v1.0.1_20261111/params_direct.yaml
+pixi run --locked run --config config/gmt_v1.1.0/params_direct.yaml
 ```
 
 Direct targets use the newest unsmoothed frame from a separate source; they
