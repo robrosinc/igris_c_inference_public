@@ -28,7 +28,8 @@ Command-source support belongs to each command term. The built-in
 
 - Updated the motion-tracking model to a more stable version, packaged as
   [`gmt_v1.1.0`](config/gmt_v1.1.0/README.md).
-- Added network settings for more stable communication.
+- Added [recommended network settings](#network-settings) for more stable
+  teleoperation communication.
 - Added motion streaming with timestamp-based history, reference holding on
   input loss, and automatic recovery when fresh frames arrive.
 - Added direct joint overwrite support: wrist/neck control by default, with
@@ -128,6 +129,21 @@ source on domain `0`. Set these values for your robot and producer before use.
 The command-line options `--domain-id`, `--namespace`, and `--cyclonedds-xml`
 override the corresponding robot transport settings in `params.yaml`; the ROS
 source domain is set separately in `command.yaml`.
+
+### Network settings
+
+For teleoperation, we recommend setting `robot.cyclonedds_xml_path` in the
+selected `params.yaml` or `params_direct.yaml` to
+`/robros/configs/cyclonedds/cyclonedds.xml`:
+
+```yaml
+igris_c_inference:
+  robot:
+    cyclonedds_xml_path: /robros/configs/cyclonedds/cyclonedds.xml
+```
+
+In that XML file, set the network interface (NIC) to **`lo` (loopback)**
+instead of a wireless or Ethernet interface such as `wlo*` or `enp*`.
 
 ## Policy directories
 
