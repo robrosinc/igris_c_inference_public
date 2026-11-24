@@ -3,9 +3,10 @@
 `igris_c_inference_public` runs configurable ONNX policies on IGRIS-C. A policy
 directory selects robot state processing, named command terms, observation
 terms, action processing, and the model itself. This release bundles the
-`gmt_v1.1.0` motion-tracking policy and the legacy `gmt_v1.0.0` profile. The
-runtime also supports other policy configurations with different command
-sources, ONNX inputs, and joint subsets.
+`gmt_v1.1.0` motion-tracking policy. Use the corresponding Git release tag for
+previous model versions and their instructions. The runtime also supports
+other policy configurations with different command sources, ONNX inputs, and
+joint subsets.
 
 The bundled policy uses a 300 Hz control path and a 50 Hz policy path:
 
@@ -48,14 +49,18 @@ low-level control once; with `false`, another component must enter that mode.
 Only a confirmed low-level RobotState starts `RUNNING` and LowCmd publishing.
 The first policy step uses a LowState received after that mode entry.
 Leaving low-level mode returns the node to `IDLE` and discards the previous
-command. A stale LowState during `RUNNING` enters `ERROR`; the node checks for a
-fresh, valid LowState every 20 ms and then returns to `IDLE`. Another low-level
-mode exit and entry is required before running again. An invalid state,
-inference failure, or publish failure remains a latched `ERROR`. State changes
-are printed in red. `SIGINT` or `SIGTERM` exits the process.
+command. A LowState timeout during `RUNNING` stops inference and LowCmd
+publishing. If the control loop detects the timeout, it enters `ERROR` and
+returns to `IDLE` when a fresh, valid LowState arrives. Another low-level mode
+exit and entry is required before running again. If the inference worker
+detects the timeout first, it reports an inference failure and `ERROR` remains
+latched. Invalid states, other inference failures, and publish failures also
+remain latched. State changes are printed in red. `SIGINT` or `SIGTERM` exits
+the process.
 
-`loop.state_timeout_ms` defaults to 100 ms and guards LowState freshness only
-while running. `startup.first_state_timeout_ms` and
+`loop.state_timeout_ms` defaults to 100 ms. A stale LowState stops execution
+while running; in `IDLE`, a fresh LowState is required before initialization
+or inference can proceed. `startup.first_state_timeout_ms` and
 `startup.command_timeout_ms` remain accepted for existing configurations but
 do not end the initial wait. The node does not automatically request low-level
 mode again after leaving it; a later external mode transition can resume it.
@@ -148,11 +153,11 @@ instead of a wireless or Ethernet interface such as `wlo*` or `enp*`.
 ## Policy directories
 
 [`config/gmt_v1.1.0`](config/gmt_v1.1.0) is the current deployment profile.
-`params.yaml` uses policy arms and eight direct
-wrist/neck joints; `params_direct.yaml` selects 17 direct upper-body joints.
+`params.yaml` uses policy arms and eight direct wrist/neck joints;
+`params_direct.yaml` selects 17 direct upper-body joints.
 The profile guide documents both modes and their controller settings.
-[`config/gmt_v1.0.0`](config/gmt_v1.0.0) remains available for the legacy model.
-Copy it to create a policy with its own model and configuration:
+Copy the current profile to create a policy with its own model and
+configuration:
 
 ```text
 my_policy/
@@ -252,14 +257,27 @@ expressed entirely relative to the current robot frame, matching
 `sonic_motion_reference`. Do not also configure observation history for an
 already-stacked command component.
 
-ROS references are resampled at `policy.rate_hz` using device timestamps
-when available, otherwise producer Unix timestamps. The GMT v1.1.0 profile
-selects five samples at stride five: `[-400, -300, -200, -100, 0]` ms relative
-to the newest accepted sample. Startup requires the full 400 ms span. Quaternions use
-SLERP; velocities are blended in world coordinates before returning to the
-interpolated anchor frame. `source.params.smoothing_time_constant_ms` filters
-accepted source updates once (20 ms for the GMT v1.1.0 policy, 0 for direct
-targets).
+### Timestamp-based motion resampling
+
+Motion frames may arrive at an irregular rate. Resampling keeps the time
+spacing of the policy's motion history consistent across publisher rates and
+arrival jitter. Original timestamps are preserved: the runtime interpolates
+between stored frames at `policy.rate_hz`, using device timestamps when
+available, otherwise producer Unix timestamps. It does not predict poses
+beyond the newest received frame or remove network latency.
+
+At 50 Hz, GMT v1.1.0 resamples at 20 ms intervals, then selects five samples
+at stride five: `[-400, -300, -200, -100, 0]` ms relative to the newest accepted
+sample. This 400 ms window is the model's past-motion input, not a temporary
+resampling buffer or an added 400 ms playback delay. Startup waits for the
+full history span; recovery after input loss reseeds history as described
+below.
+
+Joint positions and velocities, and body positions use linear interpolation;
+quaternions use SLERP. Anchor velocities are blended in world coordinates
+before returning to the interpolated anchor frame.
+`source.params.smoothing_time_constant_ms` separately smooths accepted source
+updates (20 ms for the policy reference, 0 for direct targets).
 
 ROS streams automatically hold references after `stale_after_ms` (default 100)
 without a unique local input. Policy inference continues with live robot state.
@@ -317,40 +335,21 @@ robot-frame terms are `frame_ang_vel` and `frame_projected_gravity`.
 `last_actions` requires `params.name` and reads the named term's raw ONNX
 action before clipping, filtering, scaling, or safety processing.
 
-## GMT v1.0.0 motion tracking
+## GMT v1.1.0 motion tracking
 
-[`config/gmt_v1.0.0`](config/gmt_v1.0.0) contains the policy configuration and
-the bundled `policy.onnx`. It accepts one `obs` input of 1968 values and
-produces 23 `actions` values. The 50 Hz policy observation is assembled in this
-order:
+The bundled [`policy.onnx`](config/gmt_v1.1.0/policy.onnx) runs at 50 Hz with
+the following input/output contract:
 
-| Input segment | Size | Values |
-|---|---:|---|
-| Joint position history | 460 | 20 samples of 23 relative joint positions |
-| Joint velocity history | 460 | 20 samples of 23 SDK joint velocities |
-| Projected gravity history | 60 | 20 samples of 3 values |
-| Base angular velocity history | 60 | 20 samples of 3 values |
-| Previous action history | 460 | 20 samples of 23 raw policy actions |
-| Filtered motion reference | 468 | Six frames of joint positions, anchor height and orientation, body positions, and anchor velocities |
+| Tensor | Direction | Size | Values |
+|---|---|---:|---|
+| `proprioception` | Input | 750 | Ten-sample history of robot state and previous policy actions |
+| `motion_reference` | Input | 485 | Five motion-reference samples spanning the past 400 ms |
+| `actions` | Output | 23 | Policy actions for the configured joints |
 
-The `filtered` command in [`command.yaml`](config/gmt_v1.0.0/command.yaml)
-uses six policy-rate samples with stride two, ordered oldest to newest.
-At 50 Hz, the window spans 200 ms regardless of publisher rate. Heading alignment,
-stale-reference holding and recovery use the automatic ROS behavior above.
-
-The included `motion.onnx` is not used by this configuration: both command
-terms select `source.type: ros`. To replay recorded motion instead, change the
-source of both terms to a compatible ONNX motion file and check its quaternion
-order and metadata. The bundled `policy.onnx` and `policy.yaml` are a matched
-pair; a different policy export also requires a matching observation and
-action configuration.
-
-Run the bundled policy with:
-
-```bash
-pixi run --locked run \
-  --config "$PWD/config/gmt_v1.0.0/params.yaml"
-```
+The model, observation layout, action scales, and gains form a matched
+configuration. See the [profile guide](config/gmt_v1.1.0/README.md) for policy
+arm control and direct joint overwrite modes. Previous model contracts and
+launch instructions are available in their Git release tags.
 
 ## Wrist and neck reference actions
 
