@@ -544,9 +544,8 @@ public:
         topic_, qos, [this](const std_msgs::msg::String &message) {
           try {
             ingest(message.data);
-          } catch (const std::exception &error) {
-            RCLCPP_ERROR(node_->get_logger(),
-                         "invalid motion-reference payload: %s", error.what());
+          } catch (const std::exception &) {
+            // Ignore malformed frames and keep the last valid reference.
           }
         });
     // The publisher retains the current state; receive it when inference
