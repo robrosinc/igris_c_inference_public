@@ -19,9 +19,9 @@ LowState ──> state processing ──> observation terms ──> ONNX ──>
                               DDS / ROS / ONNX source
 ```
 
-Command-source support belongs to each command term. The built-in
-`velocity_command` accepts DDS `WalkTwist`; `motion_reference` and
-`sonic_motion_reference` accept a ROS retarget stream or recorded motion ONNX.
+The bundled profile uses `motion_reference` commands with a live ROS retarget
+stream. Both `motion_reference` and `sonic_motion_reference` also support
+recorded motion ONNX sources.
 
 ## Release notes
 
@@ -210,27 +210,13 @@ Each entry under `terms` has a registered `function`, one `source`, and
 term-specific `params`. Observations retrieve its processed vector by name:
 
 ```yaml
-igris_c_inference_commands:
-  terms:
-    velocity:
-      function: velocity_command
-      source:
-        type: dds
-        params: {topic: rt/cmd_vel}
-      params:
-        stale_after_ms: 200
-        on_stale: zero
-        components:
-          - {field: linear_x, scale: 1.0, min: -0.6, max: 0.6}
-          - {field: linear_y, scale: 1.0, min: -0.5, max: 0.5}
-          - {field: angular_z, scale: 1.0, min: -1.0, max: 1.0}
-```
-
-```yaml
 - function: command
-  params: {name: velocity}
+  params: {name: motion}
   update_at: policy
 ```
+
+See the bundled [`command.yaml`](config/gmt_v1.1.0/command.yaml) for the
+`motion` and `motion_command` source definitions.
 
 The generic `motion_reference` composes configured joint, body,
 anchor-velocity, orientation, and height fields. Without command history
@@ -309,8 +295,7 @@ publication age. These diagnostics do not measure ONNX inference duration.
 ONNX replay retains `heading_alignment: raw` (default) or `initial`, and
 `on_stale: reject` (default) or `hold_last`. Command reset clears yaw alignment.
 
-An unsupported source type is a configuration error and stops startup. See
-[`docs/WALK_TWIST.md`](docs/WALK_TWIST.md) for the DDS wire contract.
+An unsupported source type is a configuration error and stops startup.
 Policies without commands may use `terms: {}` and omit `command` observations.
 
 ### Observation terms and history
