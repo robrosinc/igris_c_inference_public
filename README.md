@@ -292,14 +292,8 @@ recovery align reference yaw to current robot yaw, preserving subsequent turns.
 Source timestamp gaps alone do not trigger recovery. Remove `heading_alignment`,
 `on_stale`, and `resume_on_fresh` from ROS command parameters.
 
-`record_meta` must contain `frame_idx` and `unix_ms`; modern publishers also
-provide `session_id` and optionally `source_timestamp_ns` plus
-`source_session_id`. Session-less public teleop remains compatible: `unix_ms`
-serves as its frame identity, including after a producer frame-counter restart.
-Its clock must advance, and samples sharing a millisecond are treated as repeats.
-An explicit session/device timestamp is preferred for immediate restart detection
-and immunity to host-clock changes. Unstamped startup placeholders are ignored.
-Repeated/out-of-order samples are rejected before decoding joint/body arrays.
+ROS payloads identify frames and stream restarts through `record_meta`; see
+[Session IDs and stream restarts](#session-ids-and-stream-restarts) below.
 
 `params.current_joint_positions` can export selected `names` under a separate
 `signal` from the same history snapshot. `frame: current` uses the newest ROS
@@ -316,6 +310,52 @@ ONNX replay retains `heading_alignment: raw` (default) or `initial`, and
 
 An unsupported source type is a configuration error and stops startup.
 Policies without commands may use `terms: {}` and omit `command` observations.
+
+### Session IDs and stream restarts
+
+The inference node reads session metadata from `record_meta` in the ROS
+`/gmr/teleop/retarget_frame` payload. These are motion-stream identifiers;
+they are separate from the `session_id` on the teleop `vr/controller` topic.
+No session ID needs to be set in the inference YAML configuration.
+
+| Field | Meaning and requirements |
+|---|---|
+| `frame_idx` | Required nonnegative frame counter. With `session_id`, it must strictly increase within a session. |
+| `unix_ms` | Required positive producer Unix timestamp in milliseconds; used for resampling when device time is absent and for publication-age diagnostics. |
+| `session_id` | Optional nonempty producer session identifier. Keep it stable during a continuous stream and change it when restarting the producer or resetting its frame counter. |
+| `source_timestamp_ns` | Optional positive device timestamp in nanoseconds. When present, it supplies the resampling clock and must strictly increase within a session. |
+| `source_session_id` | Required and nonempty when `source_timestamp_ns` is present. Change it when restarting the device stream or resetting its clock. |
+
+With device timestamps, inference combines `session_id` (or its legacy
+fallback) and `source_session_id` to identify the stream. Changing either
+identifier starts a new timeline. `source_session_id` alone has no effect
+when `source_timestamp_ns` is absent. Device timestamps keep resampling
+independent of host-clock adjustments; `unix_ms` is still required.
+
+For the bundled GMT v1.1.0 profile, the first valid frame of a new session
+immediately rebuilds the history from that pose with zero reference
+velocities. The next policy step realigns reference yaw to current robot
+yaw. This does not wait for the 100 ms input timeout or interpolate between
+the old and new sessions. Logs report `[Reference RESET] Source session/clock
+changed.` followed by `[Reference RESUMED ...]`. Initial startup instead
+collects the full history window.
+
+Within one session, repeated or decreasing `frame_idx` values are rejected;
+with device time, repeated or decreasing device timestamps are also rejected.
+Rejected frames do not refresh the input timeout. Restarting a frame counter
+while reusing the same session ID can therefore leave the reference held
+until the counter exceeds its previous value. A producer or bridge must
+preserve metadata when retransmitting a frame so repeated deliveries remain
+detectable.
+
+For payloads without `session_id`, inference uses `unix_ms` as frame identity
+instead of `frame_idx`. This accepts frame-counter restarts as long as Unix
+time keeps increasing, but cannot immediately identify a producer restart.
+Samples with the same millisecond are treated as repeats, and a backward
+host-clock adjustment can cause rejection until time catches up. Unstamped
+startup placeholders are ignored by the bundled profile. This protocol
+fallback does not change the required teleop versions listed under
+[Safety](#safety).
 
 ### Observation terms and history
 
