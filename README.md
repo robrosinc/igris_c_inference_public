@@ -38,6 +38,10 @@ recorded motion ONNX sources.
 
 ## Safety
 
+**This GMT v1.1.0 release must be used with `igris_c_teleop_public v2.2.0`.**
+To use a previous model version, check out its corresponding Git release tag
+and use it with **`igris_c_teleop_public v2.1.3`**.
+
 **Use GMT v1.1.0 only with the `igris_c_teleop_public` version specified in the
 deployment manual, and follow the exact commands provided there. An
 incompatible version or incorrect command can cause sudden robot motion.**
