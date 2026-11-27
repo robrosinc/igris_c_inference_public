@@ -1,6 +1,8 @@
 #include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceSource.h"
+#include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceHistory.h"
 
 #include "igris_c_inference/modules/policy/RlEnvModule.h"
+#include "igris_c_inference/utils/timing_statistics.hpp"
 
 #include "onnxruntime_cxx_api.h"
 
@@ -419,13 +421,84 @@ bool StringArray(const std::string &payload, const std::string &key,
   return !output.empty();
 }
 
+std::optional<MotionReferenceHistory::SourceStamp>
+SourceStamp(const std::string &payload) {
+  const auto key = FindKey(payload, "record_meta");
+  if (key == std::string::npos)
+    return std::nullopt; // HWC has a simulation clock, not a capture timestamp.
+  const auto colon = payload.find(':', key);
+  const auto begin = colon == std::string::npos ? std::string::npos
+      : payload.find_first_not_of(" \t\r\n", colon + 1);
+  if (begin == std::string::npos || payload[begin] != '{')
+    return std::nullopt;
+  int depth = 0;
+  char quote = 0;
+  bool escaped = false;
+  for (std::size_t end = begin; end < payload.size(); ++end) {
+    const char ch = payload[end];
+    if (quote) {
+      if (escaped)
+        escaped = false;
+      else if (ch == '\\')
+        escaped = true;
+      else if (ch == quote)
+        quote = 0;
+    } else if (ch == '\'' || ch == '"') {
+      quote = ch;
+    } else if (ch == '{') {
+      ++depth;
+    } else if (ch == '}' && --depth == 0) {
+      // Parse only the small metadata object, not all joint/body arrays.
+      // yaml-cpp accepts both JSON and GMR's Python dict-literal keys.
+      const auto meta = YAML::Load(payload.substr(begin, end - begin + 1));
+      if (!meta["frame_idx"] || !meta["unix_ms"])
+        return std::nullopt; // Includes the bridge's startup placeholder.
+      MotionReferenceHistory::SourceStamp stamp{
+          meta["session_id"] ? meta["session_id"].as<std::string>() : "legacy-public-teleop",
+          0, meta["unix_ms"].as<int64_t>()};
+      const auto index = meta["frame_idx"].as<int64_t>();
+      if (stamp.session.empty() || index < 0 || stamp.unix_ms <= 0 ||
+          stamp.unix_ms > 8000000000000LL)
+        throw std::runtime_error("invalid motion reference source timestamp");
+      // Older public teleop has no session ID and resets frame_idx on restart.
+      // Its publication timestamp provides an identity across those restarts;
+      // repeated bridge deliveries retain the same timestamp. Do not accept
+      // unstamped placeholders. Modern producers keep their stronger identity.
+      stamp.frame_index = static_cast<uint64_t>(
+          meta["session_id"] ? index : stamp.unix_ms);
+      if (meta["source_timestamp_ns"]) {
+        const auto source_ns = meta["source_timestamp_ns"].as<int64_t>();
+        if (source_ns <= 0 || !meta["source_session_id"] ||
+            meta["source_session_id"].as<std::string>().empty())
+          throw std::runtime_error("invalid motion reference device timestamp/session");
+        stamp.source_timestamp_ns = source_ns;
+        // Include both identities: a producer or device restart resets history.
+        stamp.session += ":" + meta["source_session_id"].as<std::string>();
+      }
+      return stamp;
+    }
+  }
+  throw std::runtime_error("unterminated motion reference record_meta");
+}
+
 class RosMotionSource final : public MotionReferenceSource {
 public:
   RosMotionSource(const YAML::Node &params, const FactoryContext &context,
-                  const std::string &where) {
+                  const std::string &where)
+      : history_(context.policyHz, params["smoothing_time_constant_ms"]
+                                      ? params["smoothing_time_constant_ms"].as<double>()
+                                      : 0.0) {
     topic_ = Required<std::string>(params, "topic", where + ".params");
     node_name_ = params["node_name"] ? params["node_name"].as<std::string>()
                                      : "igris_c_sonic_motion_reference";
+    namespace_ = params["namespace"] ? params["namespace"].as<std::string>() : "";
+    // Only direct VR references use the headset's active-state correction.
+    // Generated walking references have their own heading and must not react
+    // to an unrelated headset pause. Custom topic users can opt in explicitly.
+    active_topic_ = params["active_topic"]
+                        ? params["active_topic"].as<std::string>()
+                        : (topic_ == "/gmr/teleop/retarget_frame"
+                               ? "/gmr/teleop/active" : "");
     domain_id_ = params["domain_id"]
                      ? params["domain_id"].as<int>()
                      : context.env.applicationConfig().robot.domain_id;
@@ -444,6 +517,18 @@ public:
       joint_names_.push_back(name.as<std::string>());
   }
 
+  ~RosMotionSource() override { stop(); }
+
+  void configureResume(std::chrono::milliseconds timeout, std::size_t frame_count) override {
+    if (timeout.count() <= 0 || frame_count == 0 || frame_count > 512)
+      throw std::runtime_error("invalid motion resume timeout/history size");
+    resume_after_ = timeout;
+    resume_frame_count_ = frame_count;
+    // The command term owns robot-relative alignment for this mode. Do not
+    // also apply the legacy operator-pause heading offset in the source.
+    active_topic_.clear();
+  }
+
   bool start() override {
     rclcpp::InitOptions init;
     init.set_domain_id(domain_id_);
@@ -451,7 +536,7 @@ public:
     context_->init(0, nullptr, init);
     rclcpp::NodeOptions options;
     options.context(context_);
-    node_ = rclcpp::Node::make_shared(node_name_, options);
+    node_ = rclcpp::Node::make_shared(node_name_, namespace_, options);
     auto qos = rclcpp::SensorDataQoS().keep_last(qos_depth_);
     qos.reliability(best_effort_ ? RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT
                                  : RMW_QOS_POLICY_RELIABILITY_RELIABLE);
@@ -459,16 +544,16 @@ public:
         topic_, qos, [this](const std_msgs::msg::String &message) {
           try {
             ingest(message.data);
-          } catch (const std::exception &error) {
-            RCLCPP_ERROR(node_->get_logger(),
-                         "invalid motion-reference payload: %s", error.what());
+          } catch (const std::exception &) {
+            // Ignore malformed frames and keep the last valid reference.
           }
         });
     // The publisher retains the current state; receive it when inference
     // starts after teleop so an already-active session is not a resume edge.
     auto active_qos = rclcpp::QoS(1).reliable().transient_local();
-    active_subscription_ = node_->create_subscription<std_msgs::msg::Bool>(
-        "/gmr/teleop/active", active_qos,
+    if (!active_topic_.empty())
+      active_subscription_ = node_->create_subscription<std_msgs::msg::Bool>(
+        active_topic_, active_qos,
         [this](const std_msgs::msg::Bool &message) {
           std::lock_guard<std::mutex> lock(mutex_);
           if (message.data == active_ && active_state_known_)
@@ -494,6 +579,9 @@ public:
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
         executor_options);
     executor_->add_node(node_);
+    timing_started_at_ = Clock::now();
+    if (resume_after_.count() > 0)
+      timing_timer_ = node_->create_wall_timer(std::chrono::seconds(5), [this] { reportTiming(); });
     thread_ = std::thread([this] { executor_->spin(); });
     return true;
   }
@@ -504,6 +592,7 @@ public:
     if (thread_.joinable())
       thread_.join();
     executor_.reset();
+    timing_timer_.reset();
     active_subscription_.reset();
     subscription_.reset();
     node_.reset();
@@ -517,7 +606,10 @@ public:
     // A policy reset also happens on low-level mode re-entry. Clear the
     // command history, but keep the VR heading correction across that reset.
     history_.clear();
+    stream_epoch_ = 0;
+    stream_state_ = StreamState::STOPPED;
     received_at_ = Clock::time_point{};
+    timing_source_stamp_.reset();
     frames_until_resume_plus_five_ = 0;
   }
 
@@ -525,16 +617,15 @@ public:
                       std::chrono::milliseconds timeout) override {
     std::unique_lock<std::mutex> lock(mutex_);
     return ready_.wait_for(lock, timeout,
-                           [&] { return history_.size() >= frame_count; });
+                           [&] { return history_.ready(frame_count); });
   }
 
   bool frames(uint64_t, std::size_t frame_count,
               std::vector<MotionReferenceFrame> &output) override {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (history_.size() < frame_count)
+    updateStreamTimeout(Clock::now());
+    if (!history_.frames(frame_count, output))
       return false;
-    output.assign(history_.end() - static_cast<std::ptrdiff_t>(frame_count),
-                  history_.end());
     // Rotate the whole requested window, including frames received before
     // resume, by the same current world yaw.
     const Eigen::Quaterniond yaw_correction(
@@ -548,10 +639,82 @@ public:
   bool stale(Clock::time_point now,
              std::chrono::milliseconds maximum_age) const override {
     std::lock_guard<std::mutex> lock(mutex_);
+    updateStreamTimeout(now);
     return history_.empty() || now - received_at_ > maximum_age;
   }
 
 private:
+  enum class StreamState { STOPPED, RUNNING };
+
+  void reportTiming() {
+    std::string line;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      const auto now = Clock::now();
+      updateStreamTimeout(now);
+      const double elapsed = std::chrono::duration<double>(now - timing_started_at_).count();
+      const double age = history_.empty() ? -1. :
+          std::chrono::duration<double, std::milli>(now - received_at_).count();
+      std::ostringstream out;
+      out << std::fixed << std::setprecision(1)
+          << "[Reference timing | " << (stream_state_ == StreamState::RUNNING ? "RUNNING" : "STOPPED")
+          << " | last " << elapsed << " s]\n"
+          << "  Accepted: " << timing_accepted_ / elapsed << " Hz | Last frame: ";
+      if (age < 0.) out << "none yet"; else out << age << " ms ago";
+      out << " | Timeout: " << resume_after_.count() << " ms\n"
+          << "  History: " << (history_.ready(resume_frame_count_) ? "READY" : "WARMING")
+          << " | Stored " << history_.coverageMs() << " ms | Required "
+          << history_.requiredCoverageMs(resume_frame_count_) << " ms\n"
+          << "  Totals: " << timing_stops_ << " stops | " << timing_resumes_
+          << " resumes | " << timing_session_changes_ << " session changes\n"
+          << "  Ignored this window: " << timing_duplicates_ << " repeats / out-of-order\n"
+          << TimingStatistics::header() << '\n'
+          << timing_arrivals_.row("Reference arrival gap") << '\n'
+          << timing_source_gaps_.row("Source timestamp gap") << '\n'
+          << timing_publish_age_.row("Producer -> ROS age") << '\n';
+      line = out.str();
+      timing_arrivals_.clear();
+      timing_source_gaps_.clear();
+      timing_publish_age_.clear();
+      timing_accepted_ = timing_duplicates_ = 0;
+      timing_started_at_ = now;
+    }
+    RCLCPP_INFO(node_->get_logger(), "%s", line.c_str());
+  }
+
+  void recordTiming(Clock::time_point received_at,
+                    const std::optional<MotionReferenceHistory::SourceStamp>& stamp,
+                    int64_t receipt_unix_ms) {
+    ++timing_accepted_;
+    if (received_at_ != Clock::time_point{})
+      timing_arrivals_.add(std::chrono::duration<double, std::milli>(received_at - received_at_).count());
+    if (stamp) {
+      timing_publish_age_.add(static_cast<double>(receipt_unix_ms - stamp->unix_ms));
+      if (timing_source_stamp_ && stamp->session == timing_source_stamp_->session &&
+          stamp->source_timestamp_ns.has_value() == timing_source_stamp_->source_timestamp_ns.has_value()) {
+        const auto current = stamp->source_timestamp_ns.value_or(stamp->unix_ms * 1000000LL);
+        const auto previous = timing_source_stamp_->source_timestamp_ns.value_or(timing_source_stamp_->unix_ms * 1000000LL);
+        timing_source_gaps_.add((current - previous) / 1e6);
+      }
+    }
+    timing_source_stamp_ = stamp;
+  }
+
+  // Called under mutex, including on ingestion: recovery must work even when
+  // no policy read happened during the outage. Only accepted unique frames
+  // advance received_at_; repeated Redis/ROS deliveries never extend RUNNING.
+  void updateStreamTimeout(Clock::time_point now) const {
+    if (resume_after_.count() > 0 && stream_state_ == StreamState::RUNNING &&
+        now - received_at_ > resume_after_) {
+      stream_state_ = StreamState::STOPPED;
+      ++timing_stops_;
+      RCLCPP_INFO(node_->get_logger(),
+                  "[Reference STOPPED] No new frame for %lld ms (limit %lld). Holding references; policy continues.",
+                  static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(now - received_at_).count()),
+                  static_cast<long long>(resume_after_.count()));
+    }
+  }
+
   static double rootYaw(const std::array<double, 4> &root) {
     const Eigen::Quaterniond rotation(root[0], root[1], root[2], root[3]);
     const Eigen::Matrix3d matrix = rotation.normalized().toRotationMatrix();
@@ -582,6 +745,24 @@ private:
   }
 
   void ingest(const std::string &payload) {
+    const auto received_at = Clock::now();
+    const auto receipt_unix_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto stamp = SourceStamp(payload);
+    // Placeholders/unstamped fallback poses must never count as recovery.
+    if (resume_after_.count() > 0 && !stamp)
+      return;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      updateStreamTimeout(received_at);
+      // The bridge can retransmit its latest value faster than GMR produces.
+      // Reject known identities before decoding all joint/body arrays. Check
+      // again on commit below because a policy reset can clear the history.
+      if (!history_.accepts(stamp)) {
+        ++timing_duplicates_;
+        return;
+      }
+    }
     std::vector<double> q, qd, root, local;
     std::vector<std::string> bodies;
     if (!NumberArray(payload, "dof_pos", q) ||
@@ -684,6 +865,44 @@ private:
                                                  root[3]};
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      updateStreamTimeout(received_at);
+      if (!history_.accepts(stamp)) {
+        ++timing_duplicates_;
+        return;
+      }
+      if (resume_after_.count() > 0) {
+        if (history_.timelineChanged(stamp)) {
+          ++timing_session_changes_;
+          if (stream_state_ == StreamState::RUNNING) ++timing_stops_;
+          stream_state_ = StreamState::STOPPED;
+          RCLCPP_INFO(node_->get_logger(),
+                      "[Reference RESET] Source session/clock changed.");
+        }
+        const bool starting = history_.empty();
+        const bool resumed = !starting && stream_state_ == StreamState::STOPPED;
+        if (resumed) {
+          ++stream_epoch_;
+          ++timing_resumes_;
+        }
+        frame.stream_epoch = stream_epoch_;
+        if (resumed) {
+          history_.reseed(std::move(frame), received_at, stamp, resume_frame_count_);
+          RCLCPP_INFO(node_->get_logger(),
+                      "[Reference RESUMED #%llu] History rebuilt; heading will align on next policy step.",
+                      static_cast<unsigned long long>(stream_epoch_));
+        } else {
+          history_.append(std::move(frame), received_at, stamp);
+        }
+        if (starting)
+          RCLCPP_INFO(node_->get_logger(),
+                      "[Reference STARTED] Collecting initial history.");
+        stream_state_ = StreamState::RUNNING;
+        recordTiming(received_at, stamp, receipt_unix_ms);
+        received_at_ = received_at;
+        latest_root_rot_ = root_components;
+        ready_.notify_all();
+        return;
+      }
       const double raw_yaw = rootYaw(root_components);
       if (!hold_yaw_valid_) {
         hold_yaw_ = raw_yaw;
@@ -718,10 +937,8 @@ private:
                  --frames_until_resume_plus_five_ == 0) {
         log_resume_plus_five = true;
       }
-      history_.push_back(std::move(frame));
-      while (history_.size() > 512)
-        history_.pop_front();
-      received_at_ = Clock::now();
+      history_.append(std::move(frame), received_at, stamp);
+      received_at_ = received_at;
       latest_root_rot_ = root_components;
     }
     if (log_initial)
@@ -739,6 +956,8 @@ private:
 
   std::string topic_;
   std::string node_name_;
+  std::string namespace_;
+  std::string active_topic_;
   int domain_id_ = 0;
   int qos_depth_ = 1;
   bool best_effort_ = true;
@@ -757,8 +976,18 @@ private:
   std::atomic<uint64_t> sequence_{0};
   mutable std::mutex mutex_;
   std::condition_variable ready_;
-  std::deque<MotionReferenceFrame> history_;
+  MotionReferenceHistory history_;
+  std::chrono::milliseconds resume_after_{0};
+  std::size_t resume_frame_count_{1};
+  uint64_t stream_epoch_{0};
+  mutable StreamState stream_state_{StreamState::STOPPED};
   Clock::time_point received_at_{};
+  Clock::time_point timing_started_at_{};
+  uint64_t timing_accepted_{0}, timing_duplicates_{0}, timing_resumes_{0}, timing_session_changes_{0};
+  mutable uint64_t timing_stops_{0};
+  TimingStatistics timing_arrivals_, timing_source_gaps_, timing_publish_age_;
+  std::optional<MotionReferenceHistory::SourceStamp> timing_source_stamp_;
+  rclcpp::TimerBase::SharedPtr timing_timer_;
   rclcpp::Context::SharedPtr context_;
   rclcpp::Node::SharedPtr node_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr subscription_;

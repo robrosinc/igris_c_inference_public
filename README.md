@@ -3,8 +3,10 @@
 `igris_c_inference_public` runs configurable ONNX policies on IGRIS-C. A policy
 directory selects robot state processing, named command terms, observation
 terms, action processing, and the model itself. This release bundles the
-`gmt_v1.0.0` motion-tracking policy. The runtime also supports other policy
-configurations with different command sources, ONNX inputs, and joint subsets.
+`gmt_v1.1.0` motion-tracking policy. Use the corresponding Git release tag for
+previous model versions and their instructions. The runtime also supports
+other policy configurations with different command sources, ONNX inputs, and
+joint subsets.
 
 The bundled policy uses a 300 Hz control path and a 50 Hz policy path:
 
@@ -17,11 +19,32 @@ LowState ──> state processing ──> observation terms ──> ONNX ──>
                               DDS / ROS / ONNX source
 ```
 
-Command-source support belongs to each command term. The built-in
-`velocity_command` accepts DDS `WalkTwist`; `motion_reference` and
-`sonic_motion_reference` accept a ROS retarget stream or recorded motion ONNX.
+The bundled profile uses `motion_reference` commands with a live ROS retarget
+stream. Both `motion_reference` and `sonic_motion_reference` also support
+recorded motion ONNX sources.
+
+## Release notes
+
+### 1.1.0
+
+- Updated the motion-tracking model to a more stable version, packaged as
+  [`gmt_v1.1.0`](config/gmt_v1.1.0/README.md).
+- Added [recommended network settings](#network-settings) for more stable
+  teleoperation communication.
+- Added motion streaming with timestamp-based history, reference holding on
+  input loss, and automatic recovery when fresh frames arrive.
+- Added direct joint overwrite support: wrist/neck control by default, with
+  an optional mode that also overwrites arm and waist-yaw targets.
 
 ## Safety
+
+**Use GMT v1.1.0 only with the `igris_c_teleop_public` version specified in the
+deployment manual, and follow the exact commands provided there. An
+incompatible version or incorrect command can cause sudden robot motion.**
+
+**We strongly recommend enabling walk mode before entering teleop mode.**
+Entering teleop mode without walk mode enabled may cause a slight jolt at
+startup.
 
 The node starts in `WAIT` and waits without a startup deadline for a valid
 LowState and RobotState. It then enters `IDLE` without publishing LowCmd. Once
@@ -30,14 +53,18 @@ low-level control once; with `false`, another component must enter that mode.
 Only a confirmed low-level RobotState starts `RUNNING` and LowCmd publishing.
 The first policy step uses a LowState received after that mode entry.
 Leaving low-level mode returns the node to `IDLE` and discards the previous
-command. A stale LowState during `RUNNING` enters `ERROR`; the node checks for a
-fresh, valid LowState every 20 ms and then returns to `IDLE`. Another low-level
-mode exit and entry is required before running again. An invalid state,
-inference failure, or publish failure remains a latched `ERROR`. State changes
-are printed in red. `SIGINT` or `SIGTERM` exits the process.
+command. A LowState timeout during `RUNNING` stops inference and LowCmd
+publishing. If the control loop detects the timeout, it enters `ERROR` and
+returns to `IDLE` when a fresh, valid LowState arrives. Another low-level mode
+exit and entry is required before running again. If the inference worker
+detects the timeout first, it reports an inference failure and `ERROR` remains
+latched. Invalid states, other inference failures, and publish failures also
+remain latched. State changes are printed in red. `SIGINT` or `SIGTERM` exits
+the process.
 
-`loop.state_timeout_ms` defaults to 100 ms and guards LowState freshness only
-while running. `startup.first_state_timeout_ms` and
+`loop.state_timeout_ms` defaults to 100 ms. A stale LowState stops execution
+while running; in `IDLE`, a fresh LowState is required before initialization
+or inference can proceed. `startup.first_state_timeout_ms` and
 `startup.command_timeout_ms` remain accepted for existing configurations but
 do not end the initial wait. The node does not automatically request low-level
 mode again after leaving it; a later external mode transition can resume it.
@@ -48,7 +75,7 @@ Test a new policy in simulation, mechanically support the robot, keep the
 emergency stop available, and verify joint names, scales, defaults, and output
 ranges before enabling motors.
 
-Disable the controller's gravity compensation in the IGRIS-C system
+For policy arm control, disable the controller's gravity compensation in the IGRIS-C system
 configuration, normally `/robros/configs/robot/robot.yaml`:
 
 ```yaml
@@ -60,6 +87,8 @@ igris_c:
 
 This is the robot controller file, not the policy directory's `robot.yaml`.
 Restart IGRIS-C through the normal robot procedure after changing it.
+For direct arm control, use the arm-only gravity compensation settings in the
+[GMT v1.1.0 profile guide](config/gmt_v1.1.0/README.md).
 
 ## Build and run
 
@@ -78,9 +107,12 @@ After cloning, initialize the SDK submodule:
 git submodule update --init
 ```
 
-Build and perform offline dependency validation from this repository's root:
+Before every build, remove the previous build cache with `rm -rf ./pixi`
+from this repository's root. Then build and perform offline dependency
+validation:
 
 ```bash
+rm -rf ./pixi
 task build
 ```
 
@@ -88,6 +120,7 @@ The task runs the following commands. They remain available when Go Task is not
 installed:
 
 ```bash
+rm -rf ./pixi
 pixi install --locked
 pixi run --locked build
 pixi run --locked verify
@@ -100,7 +133,7 @@ the required human safety review:
 
 ```bash
 pixi run --locked run \
-  --config "$PWD/config/gmt_v1.0.0/params.yaml"
+  --config "$PWD/config/gmt_v1.1.0/params.yaml"
 ```
 
 Run this command from the repository root. The bundled `params.yaml` uses DDS
@@ -110,10 +143,36 @@ The command-line options `--domain-id`, `--namespace`, and `--cyclonedds-xml`
 override the corresponding robot transport settings in `params.yaml`; the ROS
 source domain is set separately in `command.yaml`.
 
+### Network settings
+
+For teleoperation, we recommend setting `robot.cyclonedds_xml_path` in the
+selected `params.yaml` or `params_direct.yaml` to
+`/robros/configs/cyclonedds/cyclonedds.xml`:
+
+```yaml
+igris_c_inference:
+  robot:
+    cyclonedds_xml_path: /robros/configs/cyclonedds/cyclonedds.xml
+```
+
+In that XML file, set the network interface (NIC) to **`lo` (loopback)**
+instead of a wireless or Ethernet interface such as `wlo*` or `enp*`.
+When using `lo`, the `robot.cyclonedds_xml_path` setting above is required.
+In the terminal that will run the teleop module, set `CYCLONEDDS_URI` before
+launching teleop:
+
+```bash
+export CYCLONEDDS_URI=file:///robros/configs/cyclonedds/cyclonedds.xml
+```
+
 ## Policy directories
 
-[`config/gmt_v1.0.0`](config/gmt_v1.0.0) is the bundled GMT motion-tracking policy.
-Copy it to create a policy with its own model and configuration:
+[`config/gmt_v1.1.0`](config/gmt_v1.1.0) is the current deployment profile.
+`params.yaml` uses policy arms and eight direct wrist/neck joints;
+`params_direct.yaml` selects 17 direct upper-body joints.
+The profile guide documents both modes and their controller settings.
+Copy the current profile to create a policy with its own model and
+configuration:
 
 ```text
 my_policy/
@@ -166,27 +225,13 @@ Each entry under `terms` has a registered `function`, one `source`, and
 term-specific `params`. Observations retrieve its processed vector by name:
 
 ```yaml
-igris_c_inference_commands:
-  terms:
-    velocity:
-      function: velocity_command
-      source:
-        type: dds
-        params: {topic: rt/cmd_vel}
-      params:
-        stale_after_ms: 200
-        on_stale: zero
-        components:
-          - {field: linear_x, scale: 1.0, min: -0.6, max: 0.6}
-          - {field: linear_y, scale: 1.0, min: -0.5, max: 0.5}
-          - {field: angular_z, scale: 1.0, min: -1.0, max: 1.0}
-```
-
-```yaml
 - function: command
-  params: {name: velocity}
+  params: {name: motion}
   update_at: policy
 ```
+
+See the bundled [`command.yaml`](config/gmt_v1.1.0/command.yaml) for the
+`motion` and `motion_command` source definitions.
 
 The generic `motion_reference` composes configured joint, body,
 anchor-velocity, orientation, and height fields. Without command history
@@ -213,16 +258,59 @@ expressed entirely relative to the current robot frame, matching
 `sonic_motion_reference`. Do not also configure observation history for an
 already-stacked command component.
 
-Both motion-reference commands accept `params.heading_alignment`. The default
-`raw` mode preserves source world orientations. `initial` latches the robot-to-
-reference yaw on the first successfully prepared current frame and applies
-that fixed world-yaw rotation to subsequent reference orientations. It removes
-an arbitrary world-heading offset without removing the motion's relative yaw,
-roll, or pitch trajectory. Resetting the command clears the latch. The same
-behavior applies to ONNX replay and ROS motion sources.
+### Timestamp-based motion resampling
 
-An unsupported source type is a configuration error and stops startup. See
-[`docs/WALK_TWIST.md`](docs/WALK_TWIST.md) for the DDS wire contract.
+Motion frames may arrive at an irregular rate. Resampling keeps the time
+spacing of the policy's motion history consistent across publisher rates and
+arrival jitter. Original timestamps are preserved: the runtime interpolates
+between stored frames at `policy.rate_hz`, using device timestamps when
+available, otherwise producer Unix timestamps. It does not predict poses
+beyond the newest received frame or remove network latency.
+
+At 50 Hz, GMT v1.1.0 resamples at 20 ms intervals, then selects five samples
+at stride five: `[-400, -300, -200, -100, 0]` ms relative to the newest accepted
+sample. This 400 ms window is the model's past-motion input, not a temporary
+resampling buffer or an added 400 ms playback delay. Startup waits for the
+full history span; recovery after input loss reseeds history as described
+below.
+
+Joint positions and velocities, and body positions use linear interpolation;
+quaternions use SLERP. Anchor velocities are blended in world coordinates
+before returning to the interpolated anchor frame.
+`source.params.smoothing_time_constant_ms` separately smooths accepted source
+updates (20 ms for the policy reference, 0 for direct targets).
+
+ROS streams automatically hold references after `stale_after_ms` (default 100)
+without a unique local input. Policy inference continues with live robot state.
+The first fresh sample after a stop reseeds the window with its pose and zero
+reference velocities. Session changes do the same immediately. Startup and
+recovery align reference yaw to current robot yaw, preserving subsequent turns.
+Source timestamp gaps alone do not trigger recovery. Remove `heading_alignment`,
+`on_stale`, and `resume_on_fresh` from ROS command parameters.
+
+`record_meta` must contain `frame_idx` and `unix_ms`; modern publishers also
+provide `session_id` and optionally `source_timestamp_ns` plus
+`source_session_id`. Session-less public teleop remains compatible: `unix_ms`
+serves as its frame identity, including after a producer frame-counter restart.
+Its clock must advance, and samples sharing a millisecond are treated as repeats.
+An explicit session/device timestamp is preferred for immediate restart detection
+and immunity to host-clock changes. Unstamped startup placeholders are ignored.
+Repeated/out-of-order samples are rejected before decoding joint/body arrays.
+
+`params.current_joint_positions` can export selected `names` under a separate
+`signal` from the same history snapshot. `frame: current` uses the newest ROS
+sample (ONNX window start); `frame: oldest` uses the chronological window start.
+The GMT v1.1.0 profile retains its separate unfiltered, latest-frame direct
+command.
+
+Every five seconds, source diagnostics report accepted Hz, history coverage,
+repeats, stops/resumes and p50/p95/p99/max arrival gaps, source gaps and producer
+publication age. These diagnostics do not measure ONNX inference duration.
+
+ONNX replay retains `heading_alignment: raw` (default) or `initial`, and
+`on_stale: reject` (default) or `hold_last`. Command reset clears yaw alignment.
+
+An unsupported source type is a configuration error and stops startup.
 Policies without commands may use `terms: {}` and omit `command` observations.
 
 ### Observation terms and history
@@ -247,42 +335,21 @@ robot-frame terms are `frame_ang_vel` and `frame_projected_gravity`.
 `last_actions` requires `params.name` and reads the named term's raw ONNX
 action before clipping, filtering, scaling, or safety processing.
 
-## GMT v1.0.0 motion tracking
+## GMT v1.1.0 motion tracking
 
-[`config/gmt_v1.0.0`](config/gmt_v1.0.0) contains the policy configuration and
-the bundled `policy.onnx`. It accepts one `obs` input of 1968 values and
-produces 23 `actions` values. The 50 Hz policy observation is assembled in this
-order:
+The bundled [`policy.onnx`](config/gmt_v1.1.0/policy.onnx) runs at 50 Hz with
+the following input/output contract:
 
-| Input segment | Size | Values |
-|---|---:|---|
-| Joint position history | 460 | 20 samples of 23 relative joint positions |
-| Joint velocity history | 460 | 20 samples of 23 SDK joint velocities |
-| Projected gravity history | 60 | 20 samples of 3 values |
-| Base angular velocity history | 60 | 20 samples of 3 values |
-| Previous action history | 460 | 20 samples of 23 raw policy actions |
-| Filtered motion reference | 468 | Six frames of joint positions, anchor height and orientation, body positions, and anchor velocities |
+| Tensor | Direction | Size | Values |
+|---|---|---:|---|
+| `proprioception` | Input | 750 | Ten-sample history of robot state and previous policy actions |
+| `motion_reference` | Input | 485 | Five motion-reference samples spanning the past 400 ms |
+| `actions` | Output | 23 | Policy actions for the configured joints |
 
-The `filtered` command in [`command.yaml`](config/gmt_v1.0.0/command.yaml)
-uses six ROS frames with stride two, ordered oldest to newest. At the producer's
-100 Hz rate, the window spans ten frame intervals and requires 11 valid frames
-before the command is ready. `heading_alignment: initial` removes the initial
-world-yaw offset while preserving subsequent relative turns. Its stale-source
-behavior is `hold_last`.
-
-The included `motion.onnx` is not used by this configuration: both command
-terms select `source.type: ros`. To replay recorded motion instead, change the
-source of both terms to a compatible ONNX motion file and check its quaternion
-order and metadata. The bundled `policy.onnx` and `policy.yaml` are a matched
-pair; a different policy export also requires a matching observation and
-action configuration.
-
-Run the bundled policy with:
-
-```bash
-pixi run --locked run \
-  --config "$PWD/config/gmt_v1.0.0/params.yaml"
-```
+The model, observation layout, action scales, and gains form a matched
+configuration. See the [profile guide](config/gmt_v1.1.0/README.md) for policy
+arm control and direct joint overwrite modes. Previous model contracts and
+launch instructions are available in their Git release tags.
 
 ## Wrist and neck reference actions
 
@@ -296,7 +363,7 @@ but are not ONNX action outputs:
 | `joint_position` | 23 | `actions` from `policy.onnx` |
 | `motion_command` | 8 | `motion_command` ROS reference |
 
-The action order and gains are in [`action.yaml`](config/gmt_v1.0.0/action.yaml).
+The action order and gains are in [`action.yaml`](config/gmt_v1.1.0/action.yaml).
 The bundled profile uses `safe_joint_position` for the policy joints and
 `motion_command_action` for wrist and neck targets. Before low-level control,
 place the robot in a pose compatible with the reference. The node does not
@@ -304,11 +371,15 @@ perform a stand-to-motion interpolation.
 
 ### Live ROS motion reference
 
-Both command terms in the bundled [`command.yaml`](config/gmt_v1.0.0/command.yaml)
+Both command terms in the bundled [`command.yaml`](config/gmt_v1.1.0/command.yaml)
 subscribe to `/gmr/teleop/retarget_frame` on ROS domain `0` with best-effort
 QoS. The teleop producer defaults to ROS domain `91`, so start it with
 `--ros_domain_id 0` or change **both** `domain_id` entries in `command.yaml`
 to `91`. The robot DDS domain is configured separately in `params.yaml`.
+
+Use the teleop version and full launch command specified in the deployment
+manual. The following example shows the domain and namespace arguments for
+the bundled configuration:
 
 ```bash
 # From the igris_c_teleop_public repository, using the bundled robot namespace:
@@ -322,8 +393,11 @@ The ROS `std_msgs/msg/String` payload must contain `dof_pos`, `dof_vel`,
 position, anchor height, and velocity components used by the bundled policy.
 The `joint_names` lists in `command.yaml` describe the 31 incoming joint
 positions and velocities, including both wrist triplets and neck yaw/pitch.
-The `filtered` command maps 23 joints to the policy observation; the separate
-`motion_command` term maps the other eight joints to the output action.
+The `motion` command builds the policy reference from joint and body data;
+the separate `motion_command` term supplies direct joint position targets.
+By default, the action uses its first eight values for wrists and neck. The
+direct mode also applies arm and waist-yaw targets, for 17 joints total; see
+the [GMT v1.1.0 profile guide](config/gmt_v1.1.0/README.md).
 
 ### VR Motion Viewer
 
@@ -359,8 +433,7 @@ positions as a skeleton, without a robot mesh.
 - Put robot-specific serial frame definitions in `robot.yaml` rather than in
   generic observation code.
 
-Configuration is validated at startup. Motion-reference profiles use
-`on_stale: hold_last`, so a frozen source retains its latest history while
-policy inference continues with current robot state. `reject` remains
-available for deployments that require stale input to stop policy advancement.
+Configuration is validated at startup. ROS motion-reference profiles hold their
+latest history during source loss while inference continues with current robot
+state. ONNX replay retains configurable stale handling.
 See [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) for a compact field reference.

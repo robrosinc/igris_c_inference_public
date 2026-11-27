@@ -1,0 +1,114 @@
+# Live ROS reference FSM: RUNNING on unique input, STOPPED after local silence.
+# STOPPED holds the old window while policy inference and robot observations continue.
+# Source timestamp gaps alone do not stop the stream or reset heading.
+# Recovery reseeds history, zeros reference velocities, and aligns heading to the
+# current robot. Startup uses the same yaw alignment; later turns are preserved.
+# These are fixed behaviors: on_stale, resume_on_fresh and heading_alignment are
+# not configurable ROS keys. ONNX replay has a separate schema (docs/USER_GUIDE.md).
+# Keep history shape, component order and names compatible with policy.onnx.
+igris_c_inference_commands:
+  terms:
+    motion:
+      # Command-owned history makes every historical reference orientation
+      # relative to the current robot base, matching the SONIC contract.
+      function: motion_reference
+      source:
+        type: ros
+        params:
+          namespace: ""  # ROS namespace; empty uses the root namespace.
+          anchor_body: "base_link"  # Reference anchor body; match the payload and command anchor_body.
+          topic: /gmr/teleop/retarget_frame  # ROS reference topic; absolute /name or relative to namespace.
+          node_name: igris_c_motion_reference  # ROS node name; use distinct names for multiple sources.
+          smoothing_time_constant_ms: 20.0  # 0: disabled; positive: source-frame smoothing time constant in ms.
+          domain_id: 0  # ROS domain ID; must match the reference publisher.
+          qos_depth: 1  # Positive queue depth; 1 favors the latest frame, larger buffers retain bursts.
+          best_effort: true  # true: best effort; false: reliable (publisher QoS must be compatible).
+          joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.
+            [Joint_Waist_Yaw, Joint_Waist_Roll, Joint_Waist_Pitch,
+            Joint_Hip_Pitch_Left, Joint_Hip_Roll_Left, Joint_Hip_Yaw_Left,
+            Joint_Knee_Pitch_Left, Joint_Ankle_Pitch_Left, Joint_Ankle_Roll_Left,
+            Joint_Hip_Pitch_Right, Joint_Hip_Roll_Right, Joint_Hip_Yaw_Right,
+            Joint_Knee_Pitch_Right, Joint_Ankle_Pitch_Right, Joint_Ankle_Roll_Right,
+            Joint_Shoulder_Pitch_Left, Joint_Shoulder_Roll_Left,
+            Joint_Shoulder_Yaw_Left, Joint_Elbow_Pitch_Left,
+            Joint_Wrist_Yaw_Left, Joint_Wrist_Roll_Left, Joint_Wrist_Pitch_Left,
+            Joint_Shoulder_Pitch_Right, Joint_Shoulder_Roll_Right,
+            Joint_Shoulder_Yaw_Right, Joint_Elbow_Pitch_Right,
+            Joint_Wrist_Yaw_Right, Joint_Wrist_Roll_Right, Joint_Wrist_Pitch_Right,
+            Joint_Neck_Yaw, Joint_Neck_Pitch]
+      params:
+        anchor_body: "base_link"  # Reference anchor body for orientation/velocity/height fields.
+        stale_after_ms: 100  # Positive local unique-frame timeout in ms (default 100); not a PICO timestamp-gap limit.
+        history_order: "oldest_to_newest"  # oldest_to_newest | newest_to_oldest; must match training order.
+        history_length: 5  # Selected samples (>=1); 1: current only. Must match policy input shape.
+        history_stride: 5  # Spacing in policy ticks (>=1); at 50 Hz, 5 means 100 ms.
+        # Components are emitted component-major, then in frame_offsets order.
+        # Fields: joint_position/joint_velocity (joint names); body_position/body_orientation (body names);
+        # anchor_orientation (robot_frame); anchor_height; anchor_linear_velocity; anchor_angular_velocity.
+        # names selects and orders outputs; robot_frame is only valid for anchor_orientation
+        # and may be base_link or a named frame defined in robot.yaml.
+        # Optional direct-target export (disabled here; enabling adds a signal):
+        # current_joint_positions:
+        #   frame: current  # current: newest ROS frame; oldest: window start.
+        #   signal: direct_targets  # Unique signal name used by an action term.
+        #   names: [Joint_Wrist_Yaw_Left]  # Joint names in output order.
+        components:
+          - field: joint_position
+            names: [Joint_Shoulder_Pitch_Left, Joint_Shoulder_Pitch_Right, Joint_Waist_Yaw, Joint_Shoulder_Roll_Left, Joint_Shoulder_Roll_Right, Joint_Waist_Roll, Joint_Shoulder_Yaw_Left, Joint_Shoulder_Yaw_Right, Joint_Waist_Pitch, Joint_Elbow_Pitch_Left, Joint_Elbow_Pitch_Right, Joint_Hip_Pitch_Left, Joint_Hip_Pitch_Right, Joint_Hip_Roll_Left, Joint_Hip_Roll_Right, Joint_Hip_Yaw_Left, Joint_Hip_Yaw_Right, Joint_Knee_Pitch_Left, Joint_Knee_Pitch_Right, Joint_Ankle_Pitch_Left, Joint_Ankle_Pitch_Right, Joint_Ankle_Roll_Left, Joint_Ankle_Roll_Right]
+          - field: joint_velocity
+            names: [Joint_Shoulder_Pitch_Left, Joint_Shoulder_Pitch_Right, Joint_Waist_Yaw, Joint_Shoulder_Roll_Left, Joint_Shoulder_Roll_Right, Joint_Waist_Roll, Joint_Shoulder_Yaw_Left, Joint_Shoulder_Yaw_Right, Joint_Waist_Pitch, Joint_Elbow_Pitch_Left, Joint_Elbow_Pitch_Right, Joint_Hip_Pitch_Left, Joint_Hip_Pitch_Right, Joint_Hip_Roll_Left, Joint_Hip_Roll_Right, Joint_Hip_Yaw_Left, Joint_Hip_Yaw_Right, Joint_Knee_Pitch_Left, Joint_Knee_Pitch_Right, Joint_Ankle_Pitch_Left, Joint_Ankle_Pitch_Right, Joint_Ankle_Roll_Left, Joint_Ankle_Roll_Right]
+          - {field: anchor_orientation, robot_frame: base_link}
+          - {field: anchor_linear_velocity}
+          - {field: anchor_angular_velocity}
+          - field: body_position
+            # Match policy.onnx resolved_body_names, including ordering:
+            # (23 + 23 + 6 + 3 + 3 + 13*3) * 5 = 485 values.
+            names: [base_link, Left_Hand, Right_Hand, Link_Ankle_Roll_Left, Link_Ankle_Roll_Right, Link_Elbow_Pitch_Left, Link_Elbow_Pitch_Right, Link_Shoulder_Pitch_Left, Link_Shoulder_Pitch_Right, Link_Knee_Pitch_Left, Link_Knee_Pitch_Right, Link_Hip_Pitch_Left, Link_Hip_Pitch_Right]
+
+
+    motion_command:
+      # Current arm, wrist, neck, and waist yaw targets are isolated from the policy reference
+      # so the released SONIC observation contract remains unchanged.
+      function: motion_reference
+      source:
+        type: ros
+        params:
+          namespace: ""  # ROS namespace; empty uses the root namespace.
+          anchor_body: "base_link"  # Reference anchor body; match the payload and command anchor_body.
+          topic: /gmr/teleop/retarget_frame  # ROS reference topic; absolute /name or relative to namespace.
+          node_name: igris_c_motion_command_reference  # ROS node name; use distinct names for multiple sources.
+          smoothing_time_constant_ms: 0.0  # 0: disabled; positive: source-frame smoothing time constant in ms.
+          domain_id: 0  # ROS domain ID; must match the reference publisher.
+          qos_depth: 1  # Positive queue depth; 1 favors the latest frame, larger buffers retain bursts.
+          best_effort: true  # true: best effort; false: reliable (publisher QoS must be compatible).
+          joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.
+            [Joint_Waist_Yaw, Joint_Waist_Roll, Joint_Waist_Pitch,
+            Joint_Hip_Pitch_Left, Joint_Hip_Roll_Left, Joint_Hip_Yaw_Left,
+            Joint_Knee_Pitch_Left, Joint_Ankle_Pitch_Left, Joint_Ankle_Roll_Left,
+            Joint_Hip_Pitch_Right, Joint_Hip_Roll_Right, Joint_Hip_Yaw_Right,
+            Joint_Knee_Pitch_Right, Joint_Ankle_Pitch_Right, Joint_Ankle_Roll_Right,
+            Joint_Shoulder_Pitch_Left, Joint_Shoulder_Roll_Left,
+            Joint_Shoulder_Yaw_Left, Joint_Elbow_Pitch_Left,
+            Joint_Wrist_Yaw_Left, Joint_Wrist_Roll_Left, Joint_Wrist_Pitch_Left,
+            Joint_Shoulder_Pitch_Right, Joint_Shoulder_Roll_Right,
+            Joint_Shoulder_Yaw_Right, Joint_Elbow_Pitch_Right,
+            Joint_Wrist_Yaw_Right, Joint_Wrist_Roll_Right, Joint_Wrist_Pitch_Right,
+            Joint_Neck_Yaw, Joint_Neck_Pitch]
+      params:
+        anchor_body: "base_link"  # Reference anchor body for orientation/velocity/height fields.
+        stale_after_ms: 100  # Positive local unique-frame timeout in ms (default 100); not a PICO timestamp-gap limit.
+        history_length: 1  # Selected samples (>=1); 1: current only. Must match policy input shape.
+        history_stride: 1  # Spacing in policy ticks (>=1); at 50 Hz, 5 means 100 ms.
+        history_order: "oldest_to_newest"  # oldest_to_newest | newest_to_oldest; must match training order.
+        # Fields: joint_position/joint_velocity (joint names); body_position/body_orientation (body names);
+        # anchor_orientation (robot_frame); anchor_height; anchor_linear_velocity; anchor_angular_velocity.
+        # names selects and orders outputs; robot_frame is only valid for anchor_orientation
+        # and may be base_link or a named frame defined in robot.yaml.
+        # Optional direct-target export (disabled here; enabling adds a signal):
+        # current_joint_positions:
+        #   frame: current  # current: newest ROS frame; oldest: window start.
+        #   signal: direct_targets  # Unique signal name used by an action term.
+        #   names: [Joint_Wrist_Yaw_Left]  # Joint names in output order.
+        components:
+          - field: joint_position
+            names: [Joint_Wrist_Yaw_Left, Joint_Wrist_Roll_Left, Joint_Wrist_Pitch_Left, Joint_Wrist_Yaw_Right, Joint_Wrist_Roll_Right, Joint_Wrist_Pitch_Right, Joint_Neck_Yaw, Joint_Neck_Pitch, Joint_Shoulder_Pitch_Left, Joint_Shoulder_Pitch_Right, Joint_Shoulder_Roll_Left, Joint_Shoulder_Roll_Right, Joint_Shoulder_Yaw_Left, Joint_Shoulder_Yaw_Right, Joint_Elbow_Pitch_Left, Joint_Elbow_Pitch_Right, Joint_Waist_Yaw]

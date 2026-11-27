@@ -49,6 +49,13 @@ public:
     const YAML::Node params = config["params"];
     if (!params || !params.IsMap())
       throw std::runtime_error(where + ".params must be a map");
+    live_source_ = config["source"]["type"].as<std::string>() == "ros";
+    if (params["resume_on_fresh"])
+      throw std::runtime_error(where + ": remove resume_on_fresh; ROS recovery is automatic");
+    if (live_source_ && (params["on_stale"] || params["heading_alignment"]))
+      throw std::runtime_error(where +
+          ": remove on_stale and heading_alignment for ROS sources; "
+          "holding references, recovery and heading alignment are automatic");
     alignment_.configure(
         ResolvePath(context, Required<std::string>(params, "alignment",
                                                    where + ".params")),
@@ -58,7 +65,7 @@ public:
     reference_body_ =
         Required<std::string>(params, "reference_body", where + ".params");
     heading_alignment_.configure(
-        params["heading_alignment"]
+        live_source_ ? "initial" : params["heading_alignment"]
             ? params["heading_alignment"].as<std::string>()
             : "raw",
         where + ".params.heading_alignment");
@@ -88,7 +95,8 @@ public:
                                ".params.stale_after_ms must be positive");
     stale_after_ = std::chrono::milliseconds(stale_ms);
     const std::string onStale =
-        params["on_stale"] ? params["on_stale"].as<std::string>() : "reject";
+        live_source_ ? "hold_last" :
+        (params["on_stale"] ? params["on_stale"].as<std::string>() : "reject");
     if (onStale == "reject")
       stale_behavior_ = StaleBehavior::Reject;
     else if (onStale == "hold_last")
@@ -97,6 +105,8 @@ public:
       throw std::runtime_error(where +
                                ".params.on_stale must be reject or hold_last");
     source_ = createMotionReferenceSource(config["source"], context, where);
+    if (live_source_)
+      source_->configureResume(stale_after_, history_capacity_);
   }
 
   bool start() override { return source_->start(); }
@@ -104,7 +114,9 @@ public:
   void reset() override {
     source_->reset();
     heading_alignment_.reset();
+    reference_epoch_ = 0;
   }
+
   void resetHeadingAlignment() override { heading_alignment_.reset(); }
 
   bool waitUntilReady(std::chrono::milliseconds timeout) override {
@@ -122,21 +134,19 @@ public:
                                "' motion source is stale");
     const Eigen::Matrix3d world_from_robot_frame =
         worldFromFrame(step.status, robot_frame_);
-    if (heading_alignment_.requiresLatch()) {
-      std::vector<MotionReferenceFrame> current;
-      if (!source_->frames(context.policyStep, 1, current) ||
-          current.size() != 1)
-        throw std::runtime_error("command '" + name() +
-                                 "' lacks a current motion frame");
-      heading_alignment_.relative(
-          world_from_robot_frame,
-          referenceRotation(current.front()).toRotationMatrix());
-    }
     std::vector<MotionReferenceFrame> history;
     if (!source_->frames(context.policyStep, history_capacity_, history) ||
         history.size() != history_capacity_)
       throw std::runtime_error("command '" + name() +
                                "' lacks the configured motion history");
+    const auto &current = live_source_ ? history.back() : history.front();
+    if (live_source_ && current.stream_epoch != reference_epoch_) {
+      heading_alignment_.reset();
+      reference_epoch_ = current.stream_epoch;
+    }
+    if (heading_alignment_.requiresLatch())
+      heading_alignment_.apply(world_from_robot_frame,
+                              referenceRotation(current).toRotationMatrix());
 
     std::vector<const MotionReferenceFrame *> selected;
     selected.reserve(history_length_);
@@ -167,8 +177,12 @@ public:
       q_offset += source_dofs;
       qd_offset += source_dofs;
 
-      const Eigen::Matrix3d robot_from_reference = heading_alignment_.relative(
-          world_from_robot_frame, referenceRotation(*frame).toRotationMatrix());
+      const Eigen::Matrix3d aligned_world_from_reference =
+          heading_alignment_.apply(
+              world_from_robot_frame,
+              referenceRotation(*frame).toRotationMatrix());
+      const Eigen::Matrix3d robot_from_reference =
+          world_from_robot_frame.transpose() * aligned_world_from_reference;
       // SONIC flattens the first two rotation-matrix columns row-major.
       output.segment<6>(orientation_offset) << robot_from_reference(0, 0),
           robot_from_reference(0, 1), robot_from_reference(1, 0),
@@ -221,6 +235,8 @@ private:
   std::size_t history_stride_ = 5;
   std::size_t history_capacity_ = 46;
   bool oldest_first_ = true;
+  bool live_source_ = false;
+  uint64_t reference_epoch_ = 0;
   std::chrono::milliseconds stale_after_{100};
   StaleBehavior stale_behavior_{StaleBehavior::HoldLast};
 };
