@@ -42,6 +42,10 @@ recorded motion ONNX sources.
 deployment manual, and follow the exact commands provided there. An
 incompatible version or incorrect command can cause sudden robot motion.**
 
+**We strongly recommend enabling walk mode before entering teleop mode.**
+Entering teleop mode without walk mode enabled may cause a slight jolt at
+startup.
+
 The node starts in `WAIT` and waits without a startup deadline for a valid
 LowState and RobotState. It then enters `IDLE` without publishing LowCmd. Once
 the command source is ready, `startup.enter_low_level_mode: true` requests
@@ -103,9 +107,12 @@ After cloning, initialize the SDK submodule:
 git submodule update --init
 ```
 
-Build and perform offline dependency validation from this repository's root:
+Before every build, remove the previous build cache with `rm -rf ./pixi`
+from this repository's root. Then build and perform offline dependency
+validation:
 
 ```bash
+rm -rf ./pixi
 task build
 ```
 
@@ -113,6 +120,7 @@ The task runs the following commands. They remain available when Go Task is not
 installed:
 
 ```bash
+rm -rf ./pixi
 pixi install --locked
 pixi run --locked build
 pixi run --locked verify
@@ -149,6 +157,13 @@ igris_c_inference:
 
 In that XML file, set the network interface (NIC) to **`lo` (loopback)**
 instead of a wireless or Ethernet interface such as `wlo*` or `enp*`.
+When using `lo`, the `robot.cyclonedds_xml_path` setting above is required.
+In the terminal that will run the teleop module, set `CYCLONEDDS_URI` before
+launching teleop:
+
+```bash
+export CYCLONEDDS_URI=file:///robros/configs/cyclonedds/cyclonedds.xml
+```
 
 ## Policy directories
 
