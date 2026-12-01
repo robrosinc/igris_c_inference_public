@@ -1,9 +1,8 @@
 # Configuration reference
 
-Start from `config/example_policy` for velocity policies,
-`config/fsq_gmt_lpf` for multi-motion FSQ tracking, or
-`config/sonic_any2any_lpf` for the exported SONIC+LoRA tracker. Relative paths
-are resolved from the YAML file that contains them.
+Start from the bundled profile for your application. [GMT motion tracking](GMT.md) · [HWC walking teleop](HWC.md)
+
+Relative paths resolve from the YAML file that contains them.
 
 ## `params.yaml`
 
@@ -67,13 +66,13 @@ function, a supported source, and term-specific parameters. The generic
 
 The built-in terms are:
 
-- `velocity_command`: DDS `WalkTwist`, with configurable component order,
-  scaling, clipping, timeout, and stale behavior;
-- `motion_reference`: configurable joint, body, anchor-velocity, orientation,
-  and height fields from an ONNX or ROS source. It returns one current frame by
-  default. Optional `history_length`, `history_stride`, and `history_order`
-  parameters make the command select and pack a source-frame window;
-- `sonic_motion_reference`: recorded ONNX or ROS motion frames, alignment,
+- `velocity_command` reads SDK DDS `TwistStamped` with configurable component
+  order, scale, clipping, deadband, timeout, and stale behavior.
+- `motion_reference` uses ONNX replay, a ROS stream, or the HWC kinematic
+  source. It reads selected joint, body, anchor-velocity, orientation, and
+  height fields. The default is one current frame. Optional `history_length`,
+  `history_stride`, and `history_order` control window selection and packing.
+- `sonic_motion_reference` supports recorded ONNX or ROS motion frames, alignment,
   source-specific future/history selection, and SONIC's packed reference
   vector.
 
@@ -91,7 +90,7 @@ counts. The bones profile uses five frames with stride five at 50 Hz (400 ms).
 `source.params.smoothing_time_constant_ms` defaults to 0 (disabled).
 `params.current_joint_positions: {signal: direct_targets, names: [Joint_Wrist_Yaw_Left], frame: oldest}`
 exports direct targets from the same snapshot; `frame` may be `current` or `oldest`.
-See the [README](../README.md) for metadata compatibility and timing diagnostics.
+The GMT guide describes the stream behavior in detail. [Resampling and diagnostics](GMT.md#timestamp-based-motion-resampling) · [ROS metadata](GMT.md#session-ids-and-stream-restarts)
 
 History configured on an observation term stores values after each observation
 has been computed, so stored orientations use the robot pose from their own
@@ -110,7 +109,9 @@ ROS motion-reference terms always hold the latest history after
 the new pose, zeros reference velocities and relatches heading. Session changes
 also recover immediately; timely source timestamp gaps do not reset heading.
 ONNX sources retain `params.on_stale: reject` (default) or `hold_last`.
-Velocity commands also support `zero`.
+Velocity commands also support `zero`. The HWC source uses a DDS velocity
+command and a ROS upper-body stream. It generates a new full-body reference
+on each policy tick. [HWC input-loss behavior](HWC.md#timing-and-input-loss)
 
 ## `observation.yaml`
 
@@ -212,13 +213,13 @@ LowState and RobotState, then enters `IDLE`. There is no first-state or
 command-source deadline. Once commands are ready, the node checks one inference
 and command before optionally requesting low-level mode. It enters `RUNNING`
 only after RobotState confirms that mode. Leaving low-level mode returns to
-`IDLE`; re-entry waits for a fresh state and new command data. A policy stop
+`IDLE`. Re-entry requires fresh state after the mode transition and new command data. A policy stop
 also returns to `IDLE` and requires the robot to leave and re-enter low-level
-mode before another run. A stale LowState enters `ERROR`; a fresh, valid
-LowState returns the node to `IDLE` after a periodic check. The robot must
-leave and re-enter low-level mode before another run. Other `ERROR` causes
-remain latched until the process is restarted.
-The inference node observes mode changes through RobotState.
+mode before another run. A stale LowState stops inference and publication. If
+the control loop detects the timeout, a fresh, valid LowState returns the node
+from `ERROR` to `IDLE`. The robot must leave and re-enter low-level mode before
+another run. An inference-worker timeout or another runtime error remains
+latched until process restart. The node observes mode changes through RobotState.
 
 A policy step prepares all commands, samples observation history, runs ONNX,
 and commits command advancement only after successful inference. During
@@ -240,10 +241,19 @@ reports recovery after successful processing resumes.
 
 ## First-run checklist
 
-- Disable IGRIS-C controller gravity compensation.
+- Match controller gravity compensation to the selected profile and arm mode.
 - Test the exact policy directory in simulation.
 - Match DDS domain, namespace, topics, and ROS domain where used.
 - Inspect ONNX input names/dimensions and action output size.
 - Confirm observation, action, and motion-source joint orders by name.
 - Confirm default poses, action scales, gains, frame axes, and policy rates.
 - Mechanically support the robot and keep the emergency stop available.
+
+## Extending the runtime
+
+- Register new observation, action, or command terms in the corresponding
+  registry under `src/modules/policy/mdp/`.
+- Add policy lifecycle behavior through the event or termination manager.
+- Define robot-specific serial frames in `robot.yaml`.
+- Validate joint names, transforms, observation history, and action dimensions
+  against the exported model.

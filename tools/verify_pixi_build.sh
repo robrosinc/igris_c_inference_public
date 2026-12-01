@@ -85,7 +85,7 @@ if grep -Eq 'lib(igris_c_sdk|ddsc|ddscxx)\.so' <<<"${dynamic_dependencies}"; the
   exit 1
 fi
 
-for library in libonnxruntime librclcpp libyaml-cpp libssl libcrypto; do
+for library in libonnxruntime librclcpp libyaml-cpp librbdl libqpOASES libssl libcrypto; do
   matching_lines="$(grep "${library}" <<<"${dynamic_dependencies}" || true)"
   if [[ -z "${matching_lines}" ]]; then
     echo "Expected dynamic dependency was not found: ${library}" >&2
@@ -99,5 +99,5 @@ for library in libonnxruntime librclcpp libyaml-cpp libssl libcrypto; do
 done
 
 echo "Validated dynamic dependencies:"
-grep -E 'lib(onnxruntime|rclcpp|yaml-cpp|ssl|crypto)\.so' <<<"${dynamic_dependencies}"
+grep -E 'lib(onnxruntime|rclcpp|yaml-cpp|rbdl|qpOASES|ssl|crypto)\.so' <<<"${dynamic_dependencies}"
 echo "Offline build validation passed. The robot-control node was not started."

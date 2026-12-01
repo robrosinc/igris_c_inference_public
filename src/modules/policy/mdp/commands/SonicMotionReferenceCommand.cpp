@@ -51,9 +51,11 @@ public:
       throw std::runtime_error(where + ".params must be a map");
     live_source_ = config["source"]["type"].as<std::string>() == "ros";
     if (params["resume_on_fresh"])
-      throw std::runtime_error(where + ": remove resume_on_fresh; ROS recovery is automatic");
+      throw std::runtime_error(
+          where + ": remove resume_on_fresh; ROS recovery is automatic");
     if (live_source_ && (params["on_stale"] || params["heading_alignment"]))
-      throw std::runtime_error(where +
+      throw std::runtime_error(
+          where +
           ": remove on_stale and heading_alignment for ROS sources; "
           "holding references, recovery and heading alignment are automatic");
     alignment_.configure(
@@ -65,7 +67,8 @@ public:
     reference_body_ =
         Required<std::string>(params, "reference_body", where + ".params");
     heading_alignment_.configure(
-        live_source_ ? "initial" : params["heading_alignment"]
+        live_source_ ? "initial"
+        : params["heading_alignment"]
             ? params["heading_alignment"].as<std::string>()
             : "raw",
         where + ".params.heading_alignment");
@@ -95,8 +98,10 @@ public:
                                ".params.stale_after_ms must be positive");
     stale_after_ = std::chrono::milliseconds(stale_ms);
     const std::string onStale =
-        live_source_ ? "hold_last" :
-        (params["on_stale"] ? params["on_stale"].as<std::string>() : "reject");
+        live_source_
+            ? "hold_last"
+            : (params["on_stale"] ? params["on_stale"].as<std::string>()
+                                  : "reject");
     if (onStale == "reject")
       stale_behavior_ = StaleBehavior::Reject;
     else if (onStale == "hold_last")
@@ -146,7 +151,7 @@ public:
     }
     if (heading_alignment_.requiresLatch())
       heading_alignment_.apply(world_from_robot_frame,
-                              referenceRotation(current).toRotationMatrix());
+                               referenceRotation(current).toRotationMatrix());
 
     std::vector<const MotionReferenceFrame *> selected;
     selected.reserve(history_length_);
