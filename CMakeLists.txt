@@ -9,15 +9,15 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(std_msgs REQUIRED)
+find_package(Threads REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
 set(PUBLIC_IGRIS_C_SDK_PREFIX
     "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/igris_c_sdk/cyclonedds"
     CACHE PATH "IGRIS-C public SDK C++ release prefix")
+# The SDK can also export optional message packages. Use its DDS lane only.
+set(CMAKE_DISABLE_FIND_PACKAGE_rosidl_cmake TRUE)
 unset(igris_c_sdk_DIR CACHE)
 find_package(
   igris_c_sdk REQUIRED CONFIG PATHS
@@ -90,7 +90,6 @@ add_library(
   src/modules/policy/mdp/actions/SafeJointPositionAction.cpp
   src/modules/policy/mdp/commands/CommandRegistry.cpp
   src/modules/policy/mdp/commands/MotionReferenceCommand.cpp
-  src/modules/policy/mdp/commands/SonicMotionReferenceCommand.cpp
   src/modules/policy/mdp/commands/VelocityCommand.cpp
   src/modules/policy/mdp/commands/utils/MotionReferenceSource.cpp
   src/modules/policy/mdp/events/EventRegistry.cpp
@@ -114,17 +113,16 @@ target_include_directories(
                                         "${qpOASES_INCLUDE_DIR}")
 target_link_libraries(
   igris_c_inference_core
-  PUBLIC Eigen3::Eigen igris_c_sdk::igris_c_sdk rclcpp::rclcpp
-         ${std_msgs_TARGETS} yaml-cpp::yaml-cpp onnxruntime::onnxruntime
+  PUBLIC Eigen3::Eigen igris_c_sdk::igris_c_sdk Threads::Threads
+         yaml-cpp::yaml-cpp onnxruntime::onnxruntime
   PRIVATE "${RBDL_LIBRARY}" "${qpOASES_LIBRARY}")
 
 add_executable(igris_c_inference_node src/main.cpp)
 target_link_libraries(igris_c_inference_node PRIVATE igris_c_inference_core)
 
-install(TARGETS igris_c_inference_node RUNTIME DESTINATION lib/${PROJECT_NAME})
+set_target_properties(igris_c_inference_node
+                      PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
+install(TARGETS igris_c_inference_node RUNTIME DESTINATION bin)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 install(DIRECTORY docs/ DESTINATION share/${PROJECT_NAME}/docs)
-install(DIRECTORY interfaces/ DESTINATION share/${PROJECT_NAME}/interfaces)
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
-
-ament_package()

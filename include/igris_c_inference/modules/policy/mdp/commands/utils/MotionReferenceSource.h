@@ -41,7 +41,7 @@ public:
   virtual void stop() = 0;
   virtual void reset() = 0;
   virtual void configureResume(std::chrono::milliseconds, std::size_t) {
-    throw std::runtime_error("live recovery requires a ROS motion source");
+    throw std::runtime_error("live recovery requires a DDS motion source");
   }
   virtual bool waitUntilReady(std::size_t frame_count,
                               std::chrono::milliseconds timeout) = 0;

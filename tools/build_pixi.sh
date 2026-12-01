@@ -15,7 +15,7 @@ if [[ "${PIXI_PROJECT_ROOT}" != "${project_root}" ]]; then
   exit 1
 fi
 
-source "${project_root}/tools/isolate_pixi_env.sh"
+export CMAKE_PREFIX_PATH="${CONDA_PREFIX}"
 
 submodule_entry="$(git -C "${project_root}" ls-files --stage -- "${sdk_relative_path}")"
 read -r submodule_mode expected_sdk_commit submodule_stage submodule_path <<<"${submodule_entry}"
@@ -48,18 +48,13 @@ if [[ -n "$(git -C "${sdk_source}" status --porcelain --untracked-files=no)" ]];
   exit 1
 fi
 
-colcon --log-base "${project_root}/log" build \
-  --base-paths "${project_root}" \
-  --build-base "${project_root}/build" \
-  --install-base "${project_root}/install" \
-  --packages-select igris_c_inference_public \
-  --symlink-install \
-  --cmake-clean-cache \
-  --cmake-args \
-    -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    "-DCMAKE_PREFIX_PATH=${sdk_prefix};${CONDA_PREFIX}" \
-    "-DPUBLIC_IGRIS_C_SDK_PREFIX=${sdk_prefix}" \
-    "-DONNXRUNTIME_ROOT=${CONDA_PREFIX}" \
-    -DPython3_FIND_VIRTUALENV=ONLY \
-    "-DPython3_EXECUTABLE=${CONDA_PREFIX}/bin/python"
+build_dir="${project_root}/build/native"
+cmake -S "${project_root}" -B "${build_dir}" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  "-DCMAKE_INSTALL_PREFIX=${project_root}/install" \
+  "-DCMAKE_PREFIX_PATH=${CONDA_PREFIX}" \
+  "-DOPENSSL_ROOT_DIR=${CONDA_PREFIX}" \
+  "-DPUBLIC_IGRIS_C_SDK_PREFIX=${sdk_prefix}" \
+  "-DONNXRUNTIME_ROOT=${CONDA_PREFIX}"
+cmake --build "${build_dir}"
+cmake --install "${build_dir}"

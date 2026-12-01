@@ -42,16 +42,16 @@ public:
       throw std::runtime_error(where + ": invalid upper limits or policy rate");
 
     const auto upper = params["upper"];
-    if (!upper || !upper["type"] || upper["type"].as<std::string>() != "ros")
-      throw std::runtime_error(where + ": upper source must be ROS");
-    const auto ros_params = upper["params"];
+    if (!upper || !upper["type"] || upper["type"].as<std::string>() != "dds")
+      throw std::runtime_error(where + ": upper source must be DDS");
+    const auto dds_params = upper["params"];
     const auto input_names = yaml::readNames(
-        ros_params["joint_names"], where + ".upper.params.joint_names");
-    const auto input_anchor = ros_params["anchor_body"]
-                                  ? ros_params["anchor_body"].as<std::string>()
+        dds_params["joint_names"], where + ".upper.params.joint_names");
+    const auto input_anchor = dds_params["anchor_body"]
+                                  ? dds_params["anchor_body"].as<std::string>()
                                   : "base_link";
     if (input_anchor != torso_name_)
-      throw std::runtime_error(where + ": ROS anchor must match torso_body");
+      throw std::runtime_error(where + ": DDS anchor must match torso_body");
 
     const auto waist_names =
         yaml::readNames(params["waist_joints"], where + ".waist_joints");

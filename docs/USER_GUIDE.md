@@ -7,7 +7,7 @@ Relative paths resolve from the YAML file that contains them.
 ## `params.yaml`
 
 - `robot`: DDS domain, robot namespace, CycloneDDS XML, and LowState/LowCmd
-  topics.
+  topics. The DDS motion source uses this domain and namespace too.
 - `loop.control_hz`: state filtering, action processing, and LowCmd rate.
 - `loop.state_timeout_ms`: maximum LowState age while `RUNNING`, default 100 ms.
 - `startup.enter_low_level_mode`: whether startup requests low-level joint
@@ -68,35 +68,32 @@ The built-in terms are:
 
 - `velocity_command` reads SDK DDS `TwistStamped` with configurable component
   order, scale, clipping, deadband, timeout, and stale behavior.
-- `motion_reference` uses ONNX replay, a ROS stream, or the HWC kinematic
+- `motion_reference` uses ONNX replay, a DDS stream, or the HWC kinematic
   source. It reads selected joint, body, anchor-velocity, orientation, and
   height fields. The default is one current frame. Optional `history_length`,
   `history_stride`, and `history_order` control window selection and packing.
-- `sonic_motion_reference` supports recorded ONNX or ROS motion frames, alignment,
-  source-specific future/history selection, and SONIC's packed reference
-  vector.
 
 For an ONNX motion source, `params.quaternion_order` may be `wxyz` or `xyzw`;
 it defaults to `wxyz` for backward compatibility. Set it to `xyzw` for motion
-files exported by the current Isaac Lab motion exporter. ROS motion payload
-quaternions use WXYZ and are not affected by this ONNX-only setting.
+files exported by the current Isaac Lab motion exporter. DDS motion payloads
+use WXYZ quaternions.
 
 ONNX motion-reference terms default to `params.heading_alignment: raw` and may
-select `initial` to latch a fixed robot-to-reference yaw offset. ROS terms align
-heading automatically at startup and recovery. Remove `heading_alignment`,
-`on_stale`, and `resume_on_fresh` from ROS command parameters.
-ROS windows use timestamp-based policy-rate resampling, not publisher sample
-counts. The bones profile uses five frames with stride five at 50 Hz (400 ms).
+select `initial` to latch a fixed robot-to-reference yaw offset. DDS terms align
+heading automatically at startup and recovery. Set `source.type: dds` and a
+bare `source.params.topic` for a live reference. The source uses the DDS domain
+and namespace in `params.yaml`. DDS windows resample by timestamp at the
+policy rate. The bones profile uses five frames with stride five at 50 Hz (400 ms).
 `source.params.smoothing_time_constant_ms` defaults to 0 (disabled).
 `params.current_joint_positions: {signal: direct_targets, names: [Joint_Wrist_Yaw_Left], frame: oldest}`
 exports direct targets from the same snapshot; `frame` may be `current` or `oldest`.
-The GMT guide describes the stream behavior in detail. [Resampling and diagnostics](GMT.md#timestamp-based-motion-resampling) · [ROS metadata](GMT.md#session-ids-and-stream-restarts)
+See the [motion reference message format](RETARGET_DDS.md) and [resampling details](GMT.md#timestamp-based-motion-resampling).
 
 History configured on an observation term stores values after each observation
 has been computed, so stored orientations use the robot pose from their own
 update times. History configured on `motion_reference` is component-major and
-computes every selected source-frame orientation using the current robot pose,
-matching `sonic_motion_reference`. Leave command history at its one-frame
+computes every selected source-frame orientation using the current robot pose.
+Leave command history at its one-frame
 default for observation-owned history, and do not apply observation history to
 an already-stacked command component.
 
@@ -104,14 +101,13 @@ Source types are validated by the selected command. A velocity command does
 not accept ONNX, for example, and exits at startup instead of silently using a
 different interpretation.
 
-ROS motion-reference terms always hold the latest history after
+DDS motion-reference terms hold the latest history after
 `stale_after_ms` (default 100) without unique input. Recovery pads history with
 the new pose, zeros reference velocities and relatches heading. Session changes
 also recover immediately; timely source timestamp gaps do not reset heading.
 ONNX sources retain `params.on_stale: reject` (default) or `hold_last`.
-Velocity commands also support `zero`. The HWC source uses a DDS velocity
-command and a ROS upper-body stream. It generates a new full-body reference
-on each policy tick. [HWC input-loss behavior](HWC.md#timing-and-input-loss)
+Velocity commands also support `zero`. HWC accepts DDS velocity and upper-body
+commands. [HWC input-loss behavior](HWC.md#input-loss)
 
 ## `observation.yaml`
 
@@ -131,7 +127,7 @@ This example selects `[t-4, t-2, t]`. `history_order` may be
 `lpf_cutoff_hz` defaults to -1 (disabled) and otherwise updates at
 `control_hz`. Histories advance at `policy_hz`. `update_at` defaults to
 `control`; set it to `policy` for a term generated during policy preparation,
-such as the SONIC motion-reference command.
+such as the `command` observation that reads a `motion_reference` signal.
 
 Available generic functions are:
 
@@ -243,7 +239,7 @@ reports recovery after successful processing resumes.
 
 - Match controller gravity compensation to the selected profile and arm mode.
 - Test the exact policy directory in simulation.
-- Match DDS domain, namespace, topics, and ROS domain where used.
+- Match the DDS domain, namespace, and topics across the participating processes.
 - Inspect ONNX input names/dimensions and action output size.
 - Confirm observation, action, and motion-source joint orders by name.
 - Confirm default poses, action scales, gains, frame axes, and policy rates.

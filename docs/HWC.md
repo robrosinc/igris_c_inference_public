@@ -7,13 +7,16 @@ upper-body pose through teleop.
 
 1. Build the inference node and validate the profile in simulation.
    [Build instructions](../README.md#build)
-2. Match the robot DDS domain and namespace in `params.yaml`. Match the
-   teleop ROS domain to the upper-body source in `command.yaml`. Both
-   domains default to `0` and the robot namespace defaults to
-   `igris_c_IG00`. [Network settings](../README.md#network-settings)
-3. Start `igris_c_teleop_public` with `--target robot` and keep DDS and walk
-   publishing enabled. Match `--dds_namespace`, `--dds_domain_id`, and
-   `--ros_domain_id` to the selected profile.
+2. Match the robot DDS domain and namespace in `params.yaml`. The defaults
+   are domain `0` and namespace `igris_c_IG00`. [Network settings](../README.md#network-settings)
+3. Use a release of `igris_c_teleop_public` that publishes v2 reference messages over DDS.
+   Match the DDS settings to the selected profile and leave walk publishing
+   enabled. The command below uses the default settings.
+
+   ```bash
+   pixi run --locked teleop -- --target robot --dds_namespace igris_c_IG00 --dds_domain_id 0
+   ```
+
 4. Run the command below from the inference repository root. Use the robot
    or teleop controls to enter `LOW_LEVEL_MODE`. The node waits for both
    input streams and valid robot state before publishing `LowCmd`.
@@ -26,9 +29,9 @@ pixi run --locked run --config config/hwc_v1.0.0/params.yaml
 
 | Direction | Topic | Type and purpose |
 | --- | --- | --- |
-| Input | Namespaced DDS `cmd_vel` | SDK DDS `geometry_msgs/msg/TwistStamped` for walking and turning |
-| Input | ROS `/gmr/teleop/retarget_frame` | `std_msgs/msg/String` for torso orientation and arm and neck targets |
-| Output | Namespaced DDS `lowcmd` | SDK `LowCmd` published by the inference node |
+| Input | `<namespace>/cmd_vel` | SDK `TwistStamped` for walking and turning |
+| Input | `<namespace>/teleop/retarget_frame` | Upper-body reference for torso orientation, arm positions, and neck positions |
+| Output | `<namespace>/lowcmd` | SDK `LowCmd` published by the inference node |
 
 Finger commands use the teleop producer's separate `handcmd` topic. Keep
 one publisher per command topic.
@@ -44,12 +47,12 @@ one publisher per command topic.
 Send velocities in the walking frame, with X forward, Y left, and Z up.
 `header.frame_id` has no effect on the coordinate frame. Each axis has a
 deadband of 0.2 in its own units. Send zero velocity for a normal stop.
-The robot finishes the current step and closes its stance.
+The robot finishes the current step and closes its stance. [SDK walking message](WALK_TWIST.md)
 
 ### Upper-body commands
 
-Use `igris_c_teleop_public` as described in Setup and launch. The app numbers
-and timestamps commands automatically so HWC can tell new commands from repeats.
+`igris_c_teleop_public` supplies the upper-body commands and timestamps them
+automatically.
 
 Torso yaw is limited to ±0.5 rad relative to the walking heading. Use
 `twist.angular.z` to change the walking direction. Upper-body joint targets
@@ -58,15 +61,8 @@ are rate-limited to 3 rad/s.
 <details>
 <summary>For developers writing a custom publisher</summary>
 
-Send `dof_pos`, `dof_vel`, `root_rot` (WXYZ), `link_body_list`,
-`keybody_rot_local` (WXYZ), and `record_meta`. Use the 31-joint order in
-`command.yaml` and send joint positions in radians. The arm and neck
-positions come from `dof_pos`, and the torso orientation comes from `root_rot`.
-
-In `record_meta`, start `frame_idx` at zero and count up for every new frame.
-Set `unix_ms` to the time you sent the frame, in milliseconds since
-January 1, 1970 UTC. Choose a new `session_id` each time your publisher
-starts and keep it the same until it restarts.
+Use the joint order in `command.yaml`. Send torso orientation as `root_rot`
+and arm and neck positions as `dof_pos`. [SDK reference message format](RETARGET_DDS.md)
 
 </details>
 

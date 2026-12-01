@@ -43,9 +43,7 @@ except ImportError as error:
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY_ROOT = PACKAGE_ROOT.parent
-WORKSPACE_ROOT = REPOSITORY_ROOT.parents[1]
-DEFAULT_CONFIG = PACKAGE_ROOT / "config/fsq_gmt_lpf_pico_fullref_0915/params.yaml"
+DEFAULT_CONFIG = PACKAGE_ROOT / "config/gmt_v1.1.0/params.yaml"
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -489,16 +487,14 @@ def prepare_artifacts(arguments: argparse.Namespace, output_dir: Path) -> dict[s
 
 
 def import_sdk() -> Any:
-    build_root = WORKSPACE_ROOT / "build"
-    if build_root.is_dir():
-        sys.path.insert(0, str(build_root))
     try:
         import igris_c_sdk as sdk
     except (ImportError, OSError) as error:
         raise RuntimeError(
-            "failed to import the CycloneDDS Python SDK. Source the workspace "
-            f"setup and ensure {build_root / 'igris_c_sdk'} contains igris_c_sdk_py: {error}"
+            f"Install the public SDK Python wheel in this environment: {error}"
         ) from error
+    if not hasattr(sdk, "ChannelFactory"):
+        raise RuntimeError("The imported package is missing the SDK DDS bindings")
     return sdk
 
 
@@ -644,11 +640,11 @@ class DdsGuardAndMonitor:
 
 
 def launch_inference(arguments: argparse.Namespace, prepared: dict[str, Any]) -> int:
+    node = PACKAGE_ROOT / "install/bin/igris_c_inference_node"
+    if not node.is_file():
+        raise RuntimeError("Build the inference node with pixi run --locked build")
     command = [
-        "ros2",
-        "run",
-        "igris_c_inference_public",
-        "igris_c_inference_node",
+        str(node),
         "--config",
         str(prepared["params_path"]),
     ]

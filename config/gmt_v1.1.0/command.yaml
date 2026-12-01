@@ -1,26 +1,23 @@
-# Live ROS reference FSM: RUNNING on unique input, STOPPED after local silence.
+# Live DDS reference FSM: RUNNING on unique input, STOPPED after local silence.
 # STOPPED holds the old window while policy inference and robot observations continue.
 # Source timestamp gaps alone do not stop the stream or reset heading.
 # Recovery reseeds history, zeros reference velocities, and aligns heading to the
 # current robot. Startup uses the same yaw alignment; later turns are preserved.
 # These are fixed behaviors: on_stale, resume_on_fresh and heading_alignment are
-# not configurable ROS keys. ONNX replay has a separate schema (docs/USER_GUIDE.md).
+# not configurable DDS keys. ONNX replay has a separate schema (docs/USER_GUIDE.md).
 # Keep history shape, component order and names compatible with policy.onnx.
 igris_c_inference_commands:
   terms:
     motion:
       # Command-owned history makes every historical reference orientation
-      # relative to the current robot base, matching the SONIC contract.
+      # relative to the current robot base.
       function: motion_reference
       source:
-        type: ros
+        type: dds
         params:
-          namespace: ""  # ROS namespace; empty uses the root namespace.
           anchor_body: "base_link"  # Reference anchor body; match the payload and command anchor_body.
-          topic: /gmr/teleop/retarget_frame  # ROS reference topic; absolute /name or relative to namespace.
-          node_name: igris_c_motion_reference  # ROS node name; use distinct names for multiple sources.
+          topic: teleop/retarget_frame  # Bare SDK DDS topic in the robot namespace.
           smoothing_time_constant_ms: 20.0  # 0: disabled; positive: source-frame smoothing time constant in ms.
-          domain_id: 0  # ROS domain ID; must match the reference publisher.
           qos_depth: 1  # Positive queue depth; 1 favors the latest frame, larger buffers retain bursts.
           best_effort: true  # true: best effort; false: reliable (publisher QoS must be compatible).
           joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.
@@ -49,7 +46,7 @@ igris_c_inference_commands:
         # and may be base_link or a named frame defined in robot.yaml.
         # Optional direct-target export (disabled here; enabling adds a signal):
         # current_joint_positions:
-        #   frame: current  # current: newest ROS frame; oldest: window start.
+        #   frame: current  # current: newest DDS frame; oldest: window start.
         #   signal: direct_targets  # Unique signal name used by an action term.
         #   names: [Joint_Wrist_Yaw_Left]  # Joint names in output order.
         components:
@@ -68,17 +65,14 @@ igris_c_inference_commands:
 
     motion_command:
       # Current arm, wrist, neck, and waist yaw targets are isolated from the policy reference
-      # so the released SONIC observation contract remains unchanged.
+      # to preserve the policy's observation layout.
       function: motion_reference
       source:
-        type: ros
+        type: dds
         params:
-          namespace: ""  # ROS namespace; empty uses the root namespace.
           anchor_body: "base_link"  # Reference anchor body; match the payload and command anchor_body.
-          topic: /gmr/teleop/retarget_frame  # ROS reference topic; absolute /name or relative to namespace.
-          node_name: igris_c_motion_command_reference  # ROS node name; use distinct names for multiple sources.
+          topic: teleop/retarget_frame  # Bare SDK DDS topic in the robot namespace.
           smoothing_time_constant_ms: 0.0  # 0: disabled; positive: source-frame smoothing time constant in ms.
-          domain_id: 0  # ROS domain ID; must match the reference publisher.
           qos_depth: 1  # Positive queue depth; 1 favors the latest frame, larger buffers retain bursts.
           best_effort: true  # true: best effort; false: reliable (publisher QoS must be compatible).
           joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.
@@ -106,7 +100,7 @@ igris_c_inference_commands:
         # and may be base_link or a named frame defined in robot.yaml.
         # Optional direct-target export (disabled here; enabling adds a signal):
         # current_joint_positions:
-        #   frame: current  # current: newest ROS frame; oldest: window start.
+        #   frame: current  # current: newest DDS frame; oldest: window start.
         #   signal: direct_targets  # Unique signal name used by an action term.
         #   names: [Joint_Wrist_Yaw_Left]  # Joint names in output order.
         components:

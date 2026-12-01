@@ -107,11 +107,11 @@ public:
               where + ".params");
     const auto source_config = config["source"];
     const auto source_type = source_config["type"].as<std::string>();
-    live_source_ = source_type == "ros";
+    live_source_ = source_type == "dds";
     if (live_source_ && (params["on_stale"] || params["heading_alignment"]))
       throw std::runtime_error(
           where +
-          ": remove on_stale and heading_alignment for ROS sources; "
+          ": remove on_stale and heading_alignment for DDS sources; "
           "holding references, recovery and heading alignment are automatic");
     anchor_body_ = params["anchor_body"]
                        ? params["anchor_body"].as<std::string>()
@@ -121,8 +121,7 @@ public:
     // With the default one-frame window, observation terms may own history.
     // Their stored orientations remain relative to the robot pose at each
     // observation update. Command-owned history instead evaluates every
-    // selected source frame with the current StepContext, matching SONIC's
-    // current-robot-frame orientation convention.
+    // selected source frame relative to the robot pose in the current step.
     history_length_ = params["history_length"]
                           ? params["history_length"].as<std::size_t>()
                           : 1U;
@@ -146,7 +145,7 @@ public:
           ": history_order must be oldest_to_newest or newest_to_oldest");
 
     // Export pass-through joints from the same source snapshot as the window.
-    // By default ROS uses the newest frame and ONNX uses the window start.
+    // By default DDS uses the newest frame and ONNX uses the window start.
     // Delayed live preview windows can instead align targets to their oldest
     // frame, independently of the configured output packing order.
     current_at_front_ = config["source"]["type"].as<std::string>() == "onnx";

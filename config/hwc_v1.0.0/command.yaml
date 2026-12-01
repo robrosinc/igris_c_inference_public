@@ -27,11 +27,9 @@ igris_c_inference_commands:
           torso_yaw_limit: 0.5
           upper_rate: 3.0
           upper:
-            type: ros
+            type: dds
             params:
-              topic: /gmr/teleop/retarget_frame
-              node_name: igris_c_hwc_upper_reference
-              domain_id: 0
+              topic: teleop/retarget_frame
               qos_depth: 1
               best_effort: true
               joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.

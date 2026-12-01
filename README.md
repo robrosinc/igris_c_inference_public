@@ -7,8 +7,8 @@
 
 | Use case | Input | Guide |
 | --- | --- | --- |
-| **GMT motion tracking** | A full-body motion reference from ROS teleop | [GMT user guide and release notes](docs/GMT.md) |
-| **HWC walking teleop** | DDS joystick velocity and a separate ROS upper-body reference | [HWC user guide](docs/HWC.md) |
+| **GMT motion tracking** | Full-body motion reference over SDK DDS | [GMT user guide and release notes](docs/GMT.md) |
+| **HWC walking teleop** | Joystick velocity and upper-body reference over SDK DDS | [HWC user guide](docs/HWC.md) |
 
 Both guides cover the launch command, network settings, and robot setup for
 their profile. For YAML fields and the shared runtime lifecycle, see the
@@ -29,16 +29,16 @@ pixi run --locked verify
 
 With Go Task installed, `task build` runs the three Pixi commands. The build
 uses the SDK release pinned in [sdk-version.txt](sdk-version.txt) and installs
-the node under `install/`. Pixi supplies ROS 2 Jazzy, ONNX Runtime, OpenSSL,
-Eigen, yaml-cpp, RBDL, and qpOASES.
+the node at `install/bin/igris_c_inference_node`. The SDK supplies CycloneDDS.
+Pixi supplies ONNX Runtime, OpenSSL, Eigen, yaml-cpp, RBDL, and qpOASES.
 
 ## Network settings
 
-The selected `params.yaml` sets the robot DDS domain, namespace, and CycloneDDS
-configuration. The bundled profiles use DDS and ROS domain `0` and robot
-namespace `igris_c_IG00`. The node's `--domain-id`, `--namespace`, and
-`--cyclonedds-xml` flags override those settings. Set the ROS reference domain
-in the selected `command.yaml` and match it on the teleop producer.
+The selected `params.yaml` sets the DDS domain, namespace, and CycloneDDS
+configuration for robot traffic and motion references. The bundled profiles use
+domain `0` and namespace `igris_c_IG00`. The node's `--domain-id`, `--namespace`,
+and `--cyclonedds-xml` flags override those settings. Use the same DDS domain
+and namespace on the robot and teleop producer.
 
 For a deployment that uses local loopback, select `lo` in its CycloneDDS XML.
 Point `robot.cyclonedds_xml_path` to that XML and set `CYCLONEDDS_URI` for the

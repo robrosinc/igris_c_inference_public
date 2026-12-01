@@ -2,13 +2,12 @@
 
 GMT v1.1.0 packages the more stable motion-tracking policy from the
 `1109_gpu0_bones-noadapt` export. Both motion command sources subscribe to
-`/gmr/teleop/retarget_frame` on ROS domain 0 with best-effort QoS and depth 1.
+`<namespace>/teleop/retarget_frame` on DDS domain 0 with best-effort QoS and depth 1.
 Reference history uses initial heading alignment and holds the last reference
 after 100 ms without updates.
 
-**Use only the `igris_c_teleop_public` version specified in the deployment
-manual, and follow the exact commands provided there. An incompatible
-version or incorrect command can cause sudden robot motion.**
+Use a version of `igris_c_teleop_public` that publishes v2 reference messages and
+follow the robot setup in the deployment manual.
 
 See the repository [release notes](../../docs/GMT.md#gmt-v110) for the 1.1.0 changes.
 
@@ -39,12 +38,10 @@ Run the direct mode with:
 pixi run --locked run --config config/gmt_v1.1.0/params_direct.yaml
 ```
 
-Direct targets use the newest unsmoothed frame from a separate source; they
-are not delayed to the oldest policy reference. Both sources use domain 0 by
-default. Match `params*.yaml` robot namespace/domain and both ROS source domains
-in `command.yaml` to the deployment. No controller files are changed by this repo.
+Direct targets use the newest unsmoothed frame. Match the DDS domain and
+namespace in `params*.yaml` to the robot and teleop publisher.
 
-ROS sources hold on input loss, reseed history and align heading at recovery.
+DDS sources hold on input loss, reseed history and align heading at recovery.
 Public teleop without `record_meta.session_id` uses `unix_ms` for duplicate
 identity; modern session/device timestamps offer stronger restart detection.
 See the [GMT user guide](../../docs/GMT.md#model-and-reference-contract) for the full input contract.
@@ -52,8 +49,8 @@ See the [GMT user guide](../../docs/GMT.md#model-and-reference-contract) for the
 ## Robot setup
 
 There are two ways of using this policy - policy arm control mode and direct arm control mode.
-The direct arm control mode overwrites robot arm joint commands with the arm joint position references from `/gmr/teleop/retarget_frame`.
-The policy arm control mode uses the policy's action for tracking the arm joint position references from `/gmr/teleop/retarget_frame`.
+Direct arm control copies arm joint targets from the DDS reference. Policy arm
+control uses the model's actions to track those targets.
 
 To use the direct arm control mode, you must enable the gravity compensation in igris_c for the arms.
 Before running this policy:

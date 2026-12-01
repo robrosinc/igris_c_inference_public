@@ -6,7 +6,6 @@ const Registry &registry() {
   static const Registry factories = {
       {"velocity_command", createVelocityCommand},
       {"motion_reference", createMotionReferenceCommand},
-      {"sonic_motion_reference", createSonicMotionReferenceCommand},
   };
   return factories;
 }
