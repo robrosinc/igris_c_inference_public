@@ -16,6 +16,7 @@ namespace igris_c_inference::policy::command {
 
 struct MotionReferenceFrame {
   uint64_t sequence = 0;
+  Clock::time_point received_at{};
   // Changes only when a resumed stream replaces its old history.
   uint64_t stream_epoch = 0;
   std::vector<std::string> joint_names;
@@ -44,6 +45,8 @@ public:
   }
   virtual bool waitUntilReady(std::size_t frame_count,
                               std::chrono::milliseconds timeout) = 0;
+  virtual void advance(const StepContext &, const PrepareContext &,
+                       std::size_t) {}
   virtual bool frames(uint64_t policy_step, std::size_t frame_count,
                       std::vector<MotionReferenceFrame> &output) = 0;
   virtual bool stale(Clock::time_point now,
@@ -52,6 +55,11 @@ public:
 
 std::unique_ptr<MotionReferenceSource>
 createMotionReferenceSource(const YAML::Node &source,
+                            const FactoryContext &context,
+                            const std::string &where);
+
+std::unique_ptr<MotionReferenceSource>
+createKinematicMotionSource(const YAML::Node &params,
                             const FactoryContext &context,
                             const std::string &where);
 

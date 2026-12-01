@@ -90,7 +90,9 @@ public:
       if (!seen.emplace(axis.field).second)
         throw std::runtime_error(where + ": duplicate TwistStamped field '" +
                                  axis.field + "'");
-      if (!std::isfinite(axis.scale) || !std::isfinite(axis.minimum) ||
+      axis.deadband = node["deadband"] ? node["deadband"].as<double>() : 0.0;
+      if (!std::isfinite(axis.deadband) || axis.deadband < 0.0 ||
+          !std::isfinite(axis.scale) || !std::isfinite(axis.minimum) ||
           !std::isfinite(axis.maximum) || axis.minimum >= axis.maximum)
         throw std::runtime_error(where + ": invalid component scale or limits");
       axes_.push_back(std::move(axis));
@@ -150,9 +152,12 @@ public:
     Eigen::VectorXd values(static_cast<Eigen::Index>(axes_.size()));
     for (std::size_t i = 0; i < axes_.size(); ++i) {
       const Axis &axis = axes_[i];
+      const double scaled = readField(message, axis.field) * axis.scale;
+      if (!std::isfinite(scaled))
+        return;
+      const double value = std::clamp(scaled, axis.minimum, axis.maximum);
       values(static_cast<Eigen::Index>(i)) =
-          std::clamp(readField(message, axis.field) * axis.scale, axis.minimum,
-                     axis.maximum);
+          std::abs(value) < axis.deadband ? 0.0 : value;
     }
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -169,6 +174,7 @@ private:
   struct Axis {
     std::string field;
     double scale = 1.0;
+    double deadband = 0.0;
     double minimum = 0.0;
     double maximum = 0.0;
   };

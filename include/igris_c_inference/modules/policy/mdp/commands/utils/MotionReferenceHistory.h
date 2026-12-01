@@ -29,7 +29,8 @@ public:
       : smoothing_seconds_(smoothing_time_constant_ms / 1000.0) {
     if (policy_hz <= 0)
       throw std::invalid_argument("motion history requires positive policy_hz");
-    if (!std::isfinite(smoothing_time_constant_ms) || smoothing_time_constant_ms < 0.0)
+    if (!std::isfinite(smoothing_time_constant_ms) ||
+        smoothing_time_constant_ms < 0.0)
       throw std::invalid_argument(
           "smoothing_time_constant_ms must be finite and nonnegative");
     period_ = std::chrono::duration_cast<Clock::duration>(
@@ -45,12 +46,17 @@ public:
   bool empty() const { return frames_.empty(); }
 
   double coverageMs() const {
-    return empty() ? 0.0 : std::chrono::duration<double, std::milli>(
-        frames_.back().time - frames_.front().time).count();
+    return empty() ? 0.0
+                   : std::chrono::duration<double, std::milli>(
+                         frames_.back().time - frames_.front().time)
+                         .count();
   }
 
   double requiredCoverageMs(std::size_t count) const {
-    return count > 0 ? std::chrono::duration<double, std::milli>(span(count - 1)).count() : 0.0;
+    return count > 0
+               ? std::chrono::duration<double, std::milli>(span(count - 1))
+                     .count()
+               : 0.0;
   }
 
   bool accepts(const std::optional<SourceStamp> &stamp) const {
@@ -72,10 +78,13 @@ public:
     if (!stamp)
       return false;
     if (stamp->session != source_stamp_->session ||
-        stamp->source_timestamp_ns.has_value() != source_stamp_->source_timestamp_ns.has_value())
+        stamp->source_timestamp_ns.has_value() !=
+            source_stamp_->source_timestamp_ns.has_value())
       return true;
-    const int64_t current = stamp->source_timestamp_ns.value_or(stamp->unix_ms * 1000000LL);
-    const int64_t previous = source_stamp_->source_timestamp_ns.value_or(source_stamp_->unix_ms * 1000000LL);
+    const int64_t current =
+        stamp->source_timestamp_ns.value_or(stamp->unix_ms * 1000000LL);
+    const int64_t previous = source_stamp_->source_timestamp_ns.value_or(
+        source_stamp_->unix_ms * 1000000LL);
     return current < previous;
   }
 
@@ -91,7 +100,8 @@ public:
     frame.anchor_angular_velocity.setZero();
     append(std::move(frame), received_at, std::move(stamp));
     if (count > 1) {
-      const Sample padding{frames_.back().time - span(count - 1), frames_.back().frame};
+      const Sample padding{frames_.back().time - span(count - 1),
+                           frames_.back().frame};
       frames_.push_front(padding);
     }
   }
@@ -128,10 +138,12 @@ public:
     if (!empty() && !compatible(frames_.back().frame, frame))
       frames_.clear();
     if (!empty() && sample_at < frames_.back().time)
-      throw std::invalid_argument("motion history timestamps must be monotonic");
+      throw std::invalid_argument(
+          "motion history timestamps must be monotonic");
     if (!empty() && smoothing_seconds_ > 0.0) {
       const double dt =
-          std::chrono::duration<double>(sample_at - frames_.back().time).count();
+          std::chrono::duration<double>(sample_at - frames_.back().time)
+              .count();
       frame = smooth(frames_.back().frame, frame,
                      -std::expm1(-dt / smoothing_seconds_));
     }
@@ -170,11 +182,13 @@ public:
         output.push_back(frames_[index].frame);
       } else {
         const double alpha =
-            std::chrono::duration<double>(target - frames_[index].time).count() /
+            std::chrono::duration<double>(target - frames_[index].time)
+                .count() /
             std::chrono::duration<double>(frames_[index + 1].time -
-                                          frames_[index].time).count();
-        output.push_back(interpolate(frames_[index].frame,
-                                     frames_[index + 1].frame, alpha));
+                                          frames_[index].time)
+                .count();
+        output.push_back(
+            interpolate(frames_[index].frame, frames_[index + 1].frame, alpha));
       }
     }
     return true;
@@ -198,19 +212,24 @@ private:
       if (current.body_names[i] != current.anchor_body_name)
         continue;
       if (!previous.anchor_linear_velocity_valid) {
-        initial.anchor_linear_velocity = previous.world_from_body[i].conjugate() *
+        initial.anchor_linear_velocity =
+            previous.world_from_body[i].conjugate() *
             (current.world_from_body[i] * current.anchor_linear_velocity);
-        initial.anchor_linear_velocity_valid = current.anchor_linear_velocity_valid;
+        initial.anchor_linear_velocity_valid =
+            current.anchor_linear_velocity_valid;
       }
       if (!previous.anchor_angular_velocity_valid) {
-        initial.anchor_angular_velocity = previous.world_from_body[i].conjugate() *
+        initial.anchor_angular_velocity =
+            previous.world_from_body[i].conjugate() *
             (current.world_from_body[i] * current.anchor_angular_velocity);
-        initial.anchor_angular_velocity_valid = current.anchor_angular_velocity_valid;
+        initial.anchor_angular_velocity_valid =
+            current.anchor_angular_velocity_valid;
       }
       break;
     }
     auto result = interpolate(initial, current, alpha);
     result.sequence = current.sequence;
+    result.received_at = current.received_at;
     return result;
   }
 
@@ -244,8 +263,8 @@ private:
         a.world_anchor_position_valid && b.world_anchor_position_valid;
     result.world_anchor_position.setZero();
     if (result.world_anchor_position_valid)
-      result.world_anchor_position =
-          (1.0 - alpha) * a.world_anchor_position + alpha * b.world_anchor_position;
+      result.world_anchor_position = (1.0 - alpha) * a.world_anchor_position +
+                                     alpha * b.world_anchor_position;
     result.anchor_linear_velocity_valid =
         a.anchor_linear_velocity_valid && b.anchor_linear_velocity_valid;
     result.anchor_angular_velocity_valid =
@@ -258,12 +277,15 @@ private:
       if (a.body_names[i] != a.anchor_body_name)
         continue;
       if (result.anchor_linear_velocity_valid)
-        result.anchor_linear_velocity = result.world_from_body[i].conjugate() *
+        result.anchor_linear_velocity =
+            result.world_from_body[i].conjugate() *
             ((1.0 - alpha) * (a.world_from_body[i] * a.anchor_linear_velocity) +
              alpha * (b.world_from_body[i] * b.anchor_linear_velocity));
       if (result.anchor_angular_velocity_valid)
-        result.anchor_angular_velocity = result.world_from_body[i].conjugate() *
-            ((1.0 - alpha) * (a.world_from_body[i] * a.anchor_angular_velocity) +
+        result.anchor_angular_velocity =
+            result.world_from_body[i].conjugate() *
+            ((1.0 - alpha) *
+                 (a.world_from_body[i] * a.anchor_angular_velocity) +
              alpha * (b.world_from_body[i] * b.anchor_angular_velocity));
       break;
     }

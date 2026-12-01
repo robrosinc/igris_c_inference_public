@@ -105,9 +105,12 @@ public:
                "history_length", "history_stride", "history_order",
                "components", "current_joint_positions"},
               where + ".params");
-    live_source_ = config["source"]["type"].as<std::string>() == "ros";
+    const auto source_config = config["source"];
+    const auto source_type = source_config["type"].as<std::string>();
+    live_source_ = source_type == "ros";
     if (live_source_ && (params["on_stale"] || params["heading_alignment"]))
-      throw std::runtime_error(where +
+      throw std::runtime_error(
+          where +
           ": remove on_stale and heading_alignment for ROS sources; "
           "holding references, recovery and heading alignment are automatic");
     anchor_body_ = params["anchor_body"]
@@ -151,14 +154,14 @@ public:
       const auto current = params["current_joint_positions"];
       CheckKeys(current, {"signal", "names", "frame"},
                 where + ".params.current_joint_positions");
-      const std::string frame = current["frame"]
-                                    ? current["frame"].as<std::string>()
-                                    : "current";
+      const std::string frame =
+          current["frame"] ? current["frame"].as<std::string>() : "current";
       if (frame == "oldest")
         current_at_front_ = true;
       else if (frame != "current")
         throw std::runtime_error(
-            where + ".params.current_joint_positions.frame must be current or oldest");
+            where +
+            ".params.current_joint_positions.frame must be current or oldest");
       current_signal_ = Required<std::string>(current, "signal", where);
       if (current_signal_.empty() || current_signal_ == this->name())
         throw std::runtime_error(
@@ -175,8 +178,10 @@ public:
                                ".params.stale_after_ms must be positive");
     stale_after_ = std::chrono::milliseconds(stale_ms);
     const std::string onStale =
-        live_source_ ? "hold_last" :
-        (params["on_stale"] ? params["on_stale"].as<std::string>() : "reject");
+        live_source_
+            ? "hold_last"
+            : (params["on_stale"] ? params["on_stale"].as<std::string>()
+                                  : "reject");
     if (onStale == "reject")
       stale_behavior_ = StaleBehavior::Reject;
     else if (onStale == "hold_last")
@@ -236,14 +241,15 @@ public:
                                  ": names is not valid for this field");
       components_.push_back(std::move(component));
     }
-    const auto orientation_count =
-        std::count_if(components_.begin(), components_.end(),
-                      [](const Component &component) {
-                        return component.field == Field::AnchorOrientation;
-                      });
+    const auto orientation_count = std::count_if(
+        components_.begin(), components_.end(), [](const Component &component) {
+          return component.field == Field::AnchorOrientation;
+        });
     heading_alignment_.configure(
-        live_source_ ? (orientation_count > 0 ? "initial" : "raw") :
-        (params["heading_alignment"] ? params["heading_alignment"].as<std::string>() : "raw"),
+        live_source_ ? (orientation_count > 0 ? "initial" : "raw")
+                     : (params["heading_alignment"]
+                            ? params["heading_alignment"].as<std::string>()
+                            : "raw"),
         where + ".params.heading_alignment");
     if (heading_alignment_.requiresLatch()) {
       if (orientation_count != 1)
@@ -251,8 +257,23 @@ public:
             where + ".params.heading_alignment requires exactly one "
                     "anchor_orientation component");
     }
-    source_ = createMotionReferenceSource(config["source"], context, where);
-    source_current_at_front_ = config["source"]["type"].as<std::string>() == "onnx";
+    if (source_type == "kinematic") {
+      const auto source_params = source_config["params"];
+      if (!source_params || !source_params.IsMap())
+        throw std::runtime_error(where + ".source.params must be a map");
+      const auto dependency = source_params["velocity"].as<std::string>();
+      const auto dependencies =
+          ReadNames(config["depends_on"], where + ".depends_on");
+      if (std::find(dependencies.begin(), dependencies.end(), dependency) ==
+          dependencies.end())
+        throw std::runtime_error(where +
+                                 ": kinematic velocity must be in depends_on");
+      source_ = createKinematicMotionSource(source_params, context,
+                                            where + ".source.params");
+    } else {
+      source_ = createMotionReferenceSource(source_config, context, where);
+    }
+    source_current_at_front_ = source_type == "onnx";
     if (live_source_) {
       source_->configureResume(stale_after_, history_capacity_);
     }
@@ -277,6 +298,7 @@ public:
     if (!step.status.valid)
       throw std::runtime_error("command '" + name() +
                                "' requires valid robot state");
+    source_->advance(step, context, history_capacity_);
     if (source_->stale(step.now, stale_after_) &&
         stale_behavior_ == StaleBehavior::Reject)
       throw std::runtime_error("command '" + name() +
@@ -305,7 +327,8 @@ public:
                                "' lacks the configured motion history");
     // Latch and encode the same atomic snapshot. A callback arriving between
     // separate current/history reads must not pair a new window with old yaw.
-    const auto &current = source_current_at_front_ ? history.front() : history.back();
+    const auto &current =
+        source_current_at_front_ ? history.front() : history.back();
     if (live_source_ && current.stream_epoch != reference_epoch_) {
       heading_alignment_.reset();
       reference_epoch_ = current.stream_epoch;

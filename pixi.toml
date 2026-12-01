@@ -29,6 +29,8 @@ yaml-cpp = ">=0.8.0,<1"
 openssl = ">=3,<4"
 onnxruntime-cpp = ">=1.26.0,<2"
 sysroot_linux-64 = "==2.39"
+rbdl = "3.3.1.*"
+qpoases = "3.2.2.*"
 
 [tasks]
 build = { cmd = "bash tools/build_pixi.sh" }

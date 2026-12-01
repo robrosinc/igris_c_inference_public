@@ -10,7 +10,7 @@ after 100 ms without updates.
 manual, and follow the exact commands provided there. An incompatible
 version or incorrect command can cause sudden robot motion.**
 
-See the repository [release notes](../../README.md#110) for the 1.1.0 changes.
+See the repository [release notes](../../docs/GMT.md#gmt-v110) for the 1.1.0 changes.
 
 Run from the repository root with the external publisher active:
 
@@ -47,7 +47,7 @@ in `command.yaml` to the deployment. No controller files are changed by this rep
 ROS sources hold on input loss, reseed history and align heading at recovery.
 Public teleop without `record_meta.session_id` uses `unix_ms` for duplicate
 identity; modern session/device timestamps offer stronger restart detection.
-See the repository README for the full input contract.
+See the [GMT user guide](../../docs/GMT.md#model-and-reference-contract) for the full input contract.
 
 ## Robot setup
 

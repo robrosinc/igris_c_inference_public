@@ -62,10 +62,21 @@ set_target_properties(
   PROPERTIES IMPORTED_LOCATION "${ONNXRUNTIME_LIBRARY}"
              INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}")
 
+set(CUSTOM_RBDL_PATH "${ONNXRUNTIME_ROOT}")
+find_package(RBDL REQUIRED CONFIG PATHS "${ONNXRUNTIME_ROOT}" NO_DEFAULT_PATH)
+find_package(qpOASES REQUIRED CONFIG PATHS "${ONNXRUNTIME_ROOT}"
+             NO_DEFAULT_PATH)
+
 add_library(
   igris_c_inference_core
   src/core/config.cpp
   src/io/robot_io.cpp
+  src/modules/kinematic/ContactPoseSolver.cpp
+  src/modules/kinematic/FootTrajectory.cpp
+  src/modules/kinematic/KinematicMotionSource.cpp
+  src/modules/kinematic/RobotModel.cpp
+  src/modules/kinematic/VelocityFootstepPlanner.cpp
+  src/modules/kinematic/WalkingGenerator.cpp
   src/modules/policy/RlEnvModule.cpp
   src/modules/policy/managers/ActionManager.cpp
   src/modules/policy/managers/CommandManager.cpp
@@ -98,10 +109,14 @@ target_include_directories(
   igris_c_inference_core
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
          $<INSTALL_INTERFACE:include>)
+target_include_directories(
+  igris_c_inference_core SYSTEM PRIVATE "${RBDL_INCLUDE_DIR}"
+                                        "${qpOASES_INCLUDE_DIR}")
 target_link_libraries(
   igris_c_inference_core
   PUBLIC Eigen3::Eigen igris_c_sdk::igris_c_sdk rclcpp::rclcpp
-         ${std_msgs_TARGETS} yaml-cpp::yaml-cpp onnxruntime::onnxruntime)
+         ${std_msgs_TARGETS} yaml-cpp::yaml-cpp onnxruntime::onnxruntime
+  PRIVATE "${RBDL_LIBRARY}" "${qpOASES_LIBRARY}")
 
 add_executable(igris_c_inference_node src/main.cpp)
 target_link_libraries(igris_c_inference_node PRIVATE igris_c_inference_core)

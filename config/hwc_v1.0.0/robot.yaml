@@ -1,0 +1,48 @@
+igris_c_inference_robot:
+  imu:
+    base_to_imu_rpy: [0.0, -1.5707963267948966, 0.0]
+    gravity_direction: [0.0, 0.0, -1.0]
+
+  # waist, left ankle, right ankle, left wrist, right wrist
+  kinematic_modes: [PJS, PJS, PJS, PJS, PJS]
+
+  # This is always the complete 31-joint SDK model. robot_index covers 0..30.
+  # Unselected joints still use the defaults, limits, and gains defined here.
+  # The empty base_link frame is the robot anchor used by the multi-motion
+  # deployment contract; it denotes the base without any serial joint offset.
+  frames:
+    base_link:
+      joints: []
+
+  robot_joints:
+    - {name: WY,  model_joint: Joint_Waist_Yaw,             robot_index: 0,  position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457,  default_kd: 6.077864}
+    - {name: WR,  model_joint: Joint_Waist_Roll,            robot_index: 1,  position_min: -0.3078760797, position_max: 0.3078760797, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 660.634418, default_kd: 34.67}
+    - {name: WP,  model_joint: Joint_Waist_Pitch,           robot_index: 2,  position_min: -0.86105818647, position_max: 0.27637288747, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 230.579719, default_kd: 12.1}
+    - {name: LHP, model_joint: Joint_Hip_Pitch_Left,        robot_index: 3,  position_min: -2.03365764407, position_max: 0.49776790307, default_position: -0.2, default_velocity: 0.0, default_torque: 0.0, default_kp: 118.435253, default_kd: 15.079645}
+    - {name: LHR, model_joint: Joint_Hip_Roll_Left,         robot_index: 4,  position_min: -0.30473448752, position_max: 2.32931641952, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 122.136354, default_kd: 10.367256}
+    - {name: LHY, model_joint: Joint_Hip_Yaw_Left,          robot_index: 5,  position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457,  default_kd: 6.077864}
+    - {name: LKP, model_joint: Joint_Knee_Pitch_Left,       robot_index: 6,  position_min: 0.0228638132,  position_max: 2.2635175068, default_position: 0.3,  default_velocity: 0.0, default_torque: 0.0, default_kp: 118.435253, default_kd: 15.079645}
+    - {name: LAP, model_joint: Joint_Ankle_Pitch_Left,      robot_index: 7,  position_min: -0.71855205321, position_max: 0.70109876021, default_position: -0.1, default_velocity: 0.0, default_torque: 0.0, default_kp: 93.373568,  default_kd: 14.863025}
+    - {name: LAR, model_joint: Joint_Ankle_Roll_Left,       robot_index: 8,  position_min: -0.342084533, position_max: 0.342084533, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 77.634366,  default_kd: 12.355893}
+    - {name: RHP, model_joint: Joint_Hip_Pitch_Right,       robot_index: 9,  position_min: -2.03365764407, position_max: 0.49776790307, default_position: -0.2, default_velocity: 0.0, default_torque: 0.0, default_kp: 118.435253, default_kd: 15.079645}
+    - {name: RHR, model_joint: Joint_Hip_Roll_Right,        robot_index: 10, position_min: -2.32931641952, position_max: 0.30473448752, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 122.136354, default_kd: 10.367256}
+    - {name: RHY, model_joint: Joint_Hip_Yaw_Right,         robot_index: 11, position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457,  default_kd: 6.077864}
+    - {name: RKP, model_joint: Joint_Knee_Pitch_Right,      robot_index: 12, position_min: 0.0228638132,  position_max: 2.2635175068, default_position: 0.3,  default_velocity: 0.0, default_torque: 0.0, default_kp: 118.435253, default_kd: 15.079645}
+    - {name: RAP, model_joint: Joint_Ankle_Pitch_Right,     robot_index: 13, position_min: -0.71855205321, position_max: 0.70109876021, default_position: -0.1, default_velocity: 0.0, default_torque: 0.0, default_kp: 93.373568,  default_kd: 14.863025}
+    - {name: RAR, model_joint: Joint_Ankle_Roll_Right,      robot_index: 14, position_min: -0.342084533, position_max: 0.342084533, default_position: 0.0,  default_velocity: 0.0, default_torque: 0.0, default_kp: 77.634366,  default_kd: 12.355893}
+    - {name: LSP, model_joint: Joint_Shoulder_Pitch_Left,   robot_index: 15, position_min: -3.09970475195, position_max: 1.00530964895, default_position: 0.13, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: LSR, model_joint: Joint_Shoulder_Roll_Left,    robot_index: 16, position_min: -0.14137166921, position_max: 3.10843139821, default_position: 0.13, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: LSY, model_joint: Joint_Shoulder_Yaw_Left,     robot_index: 17, position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: LEP, model_joint: Joint_Elbow_Pitch_Left,      robot_index: 18, position_min: -2.07345115098, position_max: -0.02094395102, default_position: -0.3, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: LWY, model_joint: Joint_Wrist_Yaw_Left,        robot_index: 19, position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 15.0, default_kd: 0.1}
+    - {name: LWR, model_joint: Joint_Wrist_Roll_Left,       robot_index: 20, position_min: -0.85172067498, position_max: 1.20078652498, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 15.0, default_kd: 0.1}
+    - {name: LWP, model_joint: Joint_Wrist_Pitch_Left,      robot_index: 21, position_min: -0.68416906698, position_max: 0.68416906698, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 15.0, default_kd: 0.1}
+    - {name: RSP, model_joint: Joint_Shoulder_Pitch_Right,  robot_index: 22, position_min: -3.09970475195, position_max: 1.00530964895, default_position: 0.13, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: RSR, model_joint: Joint_Shoulder_Roll_Right,   robot_index: 23, position_min: -3.10843139821, position_max: 0.14137166921, default_position: -0.13, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: RSY, model_joint: Joint_Shoulder_Yaw_Right,    robot_index: 24, position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: REP, model_joint: Joint_Elbow_Pitch_Right,     robot_index: 25, position_min: -2.07345115098, position_max: -0.02094395102, default_position: -0.3, default_velocity: 0.0, default_torque: 0.0, default_kp: 121.51457, default_kd: 6.077864}
+    - {name: RWY, model_joint: Joint_Wrist_Yaw_Right,       robot_index: 26, position_min: -1.53938040046, position_max: 1.53938040046, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 15.0, default_kd: 0.1}
+    - {name: RWR, model_joint: Joint_Wrist_Roll_Right,      robot_index: 27, position_min: -1.20078652498, position_max: 0.85172067498, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 15.0, default_kd: 0.1}
+    - {name: RWP, model_joint: Joint_Wrist_Pitch_Right,     robot_index: 28, position_min: -0.68416906698, position_max: 0.68416906698, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 15.0, default_kd: 0.1}
+    - {name: NY,  model_joint: Joint_Neck_Yaw,              robot_index: 29, position_min: -1.19729586648, position_max: 1.19729586648, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 5.0,  default_kd: 0.1}
+    - {name: NP,  model_joint: Joint_Neck_Pitch,            robot_index: 30, position_min: -0.51312680048, position_max: 0.51312680048, default_position: 0.0, default_velocity: 0.0, default_torque: 0.0, default_kp: 10.0, default_kd: 0.1}
