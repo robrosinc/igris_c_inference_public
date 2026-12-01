@@ -59,10 +59,6 @@ std::unique_ptr<Term> createVelocityCommand(const std::string &name,
                                             const YAML::Node &config,
                                             const FactoryContext &context);
 std::unique_ptr<Term>
-createSonicMotionReferenceCommand(const std::string &name,
-                                  const YAML::Node &config,
-                                  const FactoryContext &context);
-std::unique_ptr<Term>
 createMotionReferenceCommand(const std::string &name, const YAML::Node &config,
                              const FactoryContext &context);
 

@@ -1,29 +1,29 @@
 #include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceSource.h"
 #include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceHistory.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
+#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
 #include "igris_c_inference/utils/timing_statistics.hpp"
 
 #include "onnxruntime_cxx_api.h"
 
-#include <rclcpp/rclcpp.hpp>
-#include <std_msgs/msg/bool.hpp>
-#include <std_msgs/msg/string.hpp>
+#include "igris_c_sdk/igris_c_msgs.hpp"
+#include "igris_c_sdk/subscriber.hpp"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <iomanip>
+#include <iostream>
 #include <limits>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
-#include <thread>
+#include <string_view>
 #include <unordered_map>
 
 namespace igris_c_inference::policy::command {
@@ -334,196 +334,155 @@ private:
   std::unique_ptr<Ort::Session> session_;
 };
 
-bool Numeric(char value) {
-  return std::isdigit(static_cast<unsigned char>(value)) || value == '-' ||
-         value == '+' || value == '.' || value == 'e' || value == 'E';
-}
+using sensor_msgs::msg::dds_::Joy_;
+constexpr std::string_view kReferenceTag = "igris_c.retarget_frame.v2:";
+constexpr std::size_t kJointCount = 31;
+enum ReferenceField {
+  BodyPosition = 1,
+  RootPosition = 2,
+  RootVelocity = 4,
+  RootAngularVelocity = 8
+};
 
-bool Identifier(char value) {
-  return std::isalnum(static_cast<unsigned char>(value)) || value == '_';
-}
-
-std::size_t FindKey(const std::string &payload, const std::string &key) {
-  std::size_t position = payload.find(key);
-  while (position != std::string::npos) {
-    const bool before = position == 0 || !Identifier(payload[position - 1]);
-    const std::size_t after_position = position + key.size();
-    const bool after = after_position == payload.size() ||
-                       !Identifier(payload[after_position]);
-    if (before && after)
-      return position;
-    position = payload.find(key, position + 1);
+MotionReferenceHistory::SourceStamp SourceStamp(const YAML::Node &meta) {
+  const int64_t unix_ms = meta["unix_ms"].as<int64_t>();
+  const uint64_t index = meta["frame_idx"].as<uint64_t>();
+  if (unix_ms <= 0 || unix_ms > 8000000000000LL)
+    throw std::runtime_error("invalid reference publication time");
+  MotionReferenceHistory::SourceStamp stamp{
+      meta["session_id"] ? meta["session_id"].as<std::string>()
+                         : "legacy-public-teleop",
+      meta["session_id"] ? index : static_cast<uint64_t>(unix_ms), unix_ms};
+  if (stamp.session.empty())
+    throw std::runtime_error("empty reference session");
+  if (meta["source_timestamp_ns"]) {
+    const int64_t timestamp = meta["source_timestamp_ns"].as<int64_t>();
+    const auto session = meta["source_session_id"].as<std::string>();
+    if (timestamp <= 0 || session.empty())
+      throw std::runtime_error("invalid reference device timestamp or session");
+    stamp.source_timestamp_ns = timestamp;
+    stamp.session += ":" + session;
   }
-  return std::string::npos;
+  return stamp;
 }
 
-bool ArrayBounds(const std::string &payload, const std::string &key,
-                 std::size_t &begin, std::size_t &end) {
-  const std::size_t key_position = FindKey(payload, key);
-  if (key_position == std::string::npos)
-    return false;
-  begin = payload.find('[', key_position);
-  if (begin == std::string::npos)
-    return false;
-  int depth = 0;
-  for (std::size_t i = begin; i < payload.size(); ++i) {
-    if (payload[i] == '[')
-      ++depth;
-    else if (payload[i] == ']' && --depth == 0) {
-      end = i;
-      return true;
-    }
+MotionReferenceFrame DecodeFrame(const Joy_ &sample,
+                                 std::vector<std::string> names,
+                                 const std::vector<std::string> &joint_names,
+                                 const std::string &anchor_name) {
+  const auto &axes = sample.axes();
+  const auto &buttons = sample.buttons();
+  const auto count = names.size();
+  if (buttons.size() != 4 || (buttons[0] != 0 && buttons[0] != 1) ||
+      buttons[2] != static_cast<int32_t>(count) || buttons[3] < 0 ||
+      buttons[3] > 15)
+    throw std::runtime_error("invalid reference flags or body count");
+  const int flags = buttons[3];
+  const std::size_t required = 1 + 2 * kJointCount + 4 + 4 * count;
+  const std::size_t size = required + (flags & BodyPosition ? 3 * count : 0) +
+                           (flags & RootPosition ? 3 : 0) +
+                           (flags & RootVelocity ? 3 : 0) +
+                           (flags & RootAngularVelocity ? 3 : 0);
+  if (axes.size() != size ||
+      !std::all_of(axes.begin(), axes.end(),
+                   [](float value) { return std::isfinite(value); }))
+    throw std::runtime_error("invalid reference axes");
+
+  std::size_t offset = 1;
+  const auto readQuaternion = [&]() {
+    Eigen::Quaterniond rotation(axes[offset], axes[offset + 1],
+                                axes[offset + 2], axes[offset + 3]);
+    offset += 4;
+    if (rotation.norm() < 1e-12)
+      throw std::runtime_error("invalid reference quaternion");
+    return rotation.normalized();
+  };
+  const auto readVector3 = [&]() {
+    Eigen::Vector3d value(axes[offset], axes[offset + 1], axes[offset + 2]);
+    offset += 3;
+    return value;
+  };
+
+  MotionReferenceFrame frame;
+  frame.joint_names = joint_names;
+  frame.joint_position =
+      Eigen::Map<const Eigen::VectorXf>(axes.data() + offset, kJointCount)
+          .cast<double>();
+  offset += kJointCount;
+  frame.joint_velocity =
+      Eigen::Map<const Eigen::VectorXf>(axes.data() + offset, kJointCount)
+          .cast<double>();
+  offset += kJointCount;
+  const auto root = readQuaternion();
+  frame.anchor_body_name = anchor_name;
+  frame.body_names = std::move(names);
+  frame.world_from_body.reserve(count + 1);
+  for (std::size_t i = 0; i < count; ++i)
+    frame.world_from_body.push_back((root * readQuaternion()).normalized());
+  if (flags & BodyPosition) {
+    frame.anchor_from_body_position.reserve(count + 1);
+    for (std::size_t i = 0; i < count; ++i)
+      frame.anchor_from_body_position.push_back(readVector3());
   }
-  return false;
-}
-
-bool NumberArray(const std::string &payload, const std::string &key,
-                 std::vector<double> &output) {
-  std::size_t begin = 0, end = 0;
-  if (!ArrayBounds(payload, key, begin, end))
-    return false;
-  output.clear();
-  std::string token;
-  for (std::size_t i = begin + 1; i < end; ++i) {
-    if (Numeric(payload[i]))
-      token.push_back(payload[i]);
-    else if (!token.empty()) {
-      output.push_back(std::stod(token));
-      token.clear();
-    }
+  const auto anchor =
+      std::find(frame.body_names.begin(), frame.body_names.end(), anchor_name);
+  if (anchor == frame.body_names.end()) {
+    frame.body_names.insert(frame.body_names.begin(), anchor_name);
+    frame.world_from_body.insert(frame.world_from_body.begin(), root);
+    if (flags & BodyPosition)
+      frame.anchor_from_body_position.insert(
+          frame.anchor_from_body_position.begin(), Eigen::Vector3d::Zero());
+  } else {
+    const auto index = anchor - frame.body_names.begin();
+    frame.world_from_body[index] = root;
+    if (flags & BodyPosition)
+      frame.anchor_from_body_position[index].setZero();
   }
-  if (!token.empty())
-    output.push_back(std::stod(token));
-  return !output.empty();
-}
 
-bool StringArray(const std::string &payload, const std::string &key,
-                 std::vector<std::string> &output) {
-  std::size_t begin = 0, end = 0;
-  if (!ArrayBounds(payload, key, begin, end))
-    return false;
-  output.clear();
-  bool quoted = false;
-  char quote = 0;
-  std::string token;
-  for (std::size_t i = begin + 1; i < end; ++i) {
-    if (!quoted && (payload[i] == '\'' || payload[i] == '"')) {
-      quoted = true;
-      quote = payload[i];
-    } else if (quoted && payload[i] == quote) {
-      output.push_back(token);
-      token.clear();
-      quoted = false;
-    } else if (quoted) {
-      token.push_back(payload[i]);
-    }
+  if (flags & RootPosition) {
+    frame.world_anchor_position = readVector3();
+    frame.world_anchor_position_valid = true;
   }
-  return !output.empty();
-}
-
-std::optional<MotionReferenceHistory::SourceStamp>
-SourceStamp(const std::string &payload) {
-  const auto key = FindKey(payload, "record_meta");
-  if (key == std::string::npos)
-    return std::nullopt; // HWC has a simulation clock, not a capture timestamp.
-  const auto colon = payload.find(':', key);
-  const auto begin = colon == std::string::npos
-                         ? std::string::npos
-                         : payload.find_first_not_of(" \t\r\n", colon + 1);
-  if (begin == std::string::npos || payload[begin] != '{')
-    return std::nullopt;
-  int depth = 0;
-  char quote = 0;
-  bool escaped = false;
-  for (std::size_t end = begin; end < payload.size(); ++end) {
-    const char ch = payload[end];
-    if (quote) {
-      if (escaped)
-        escaped = false;
-      else if (ch == '\\')
-        escaped = true;
-      else if (ch == quote)
-        quote = 0;
-    } else if (ch == '\'' || ch == '"') {
-      quote = ch;
-    } else if (ch == '{') {
-      ++depth;
-    } else if (ch == '}' && --depth == 0) {
-      // Parse only the small metadata object, not all joint/body arrays.
-      // yaml-cpp accepts both JSON and GMR's Python dict-literal keys.
-      const auto meta = YAML::Load(payload.substr(begin, end - begin + 1));
-      if (!meta["frame_idx"] || !meta["unix_ms"])
-        return std::nullopt; // Includes the bridge's startup placeholder.
-      MotionReferenceHistory::SourceStamp stamp{
-          meta["session_id"] ? meta["session_id"].as<std::string>()
-                             : "legacy-public-teleop",
-          0, meta["unix_ms"].as<int64_t>()};
-      const auto index = meta["frame_idx"].as<int64_t>();
-      if (stamp.session.empty() || index < 0 || stamp.unix_ms <= 0 ||
-          stamp.unix_ms > 8000000000000LL)
-        throw std::runtime_error("invalid motion reference source timestamp");
-      // Older public teleop has no session ID and resets frame_idx on restart.
-      // Its publication timestamp provides an identity across those restarts;
-      // repeated bridge deliveries retain the same timestamp. Do not accept
-      // unstamped placeholders. Modern producers keep their stronger identity.
-      stamp.frame_index =
-          static_cast<uint64_t>(meta["session_id"] ? index : stamp.unix_ms);
-      if (meta["source_timestamp_ns"]) {
-        const auto source_ns = meta["source_timestamp_ns"].as<int64_t>();
-        if (source_ns <= 0 || !meta["source_session_id"] ||
-            meta["source_session_id"].as<std::string>().empty())
-          throw std::runtime_error(
-              "invalid motion reference device timestamp/session");
-        stamp.source_timestamp_ns = source_ns;
-        // Include both identities: a producer or device restart resets history.
-        stamp.session += ":" + meta["source_session_id"].as<std::string>();
-      }
-      return stamp;
-    }
+  if (flags & RootVelocity) {
+    frame.anchor_linear_velocity = root.conjugate() * readVector3();
+    frame.anchor_linear_velocity_valid = true;
   }
-  throw std::runtime_error("unterminated motion reference record_meta");
+  if (flags & RootAngularVelocity) {
+    frame.anchor_angular_velocity = root.conjugate() * readVector3();
+    frame.anchor_angular_velocity_valid = true;
+  }
+  return frame;
 }
 
-class RosMotionSource final : public MotionReferenceSource {
+class DdsMotionSource final : public MotionReferenceSource {
 public:
-  RosMotionSource(const YAML::Node &params, const FactoryContext &context,
+  DdsMotionSource(const YAML::Node &params, const FactoryContext &context,
                   const std::string &where)
-      : history_(context.policyHz,
+      : topic_(Required<std::string>(params, "topic", where)),
+        anchor_name_(params["anchor_body"]
+                         ? params["anchor_body"].as<std::string>()
+                         : "base_link"),
+        joint_names_(
+            yaml::readNames(params["joint_names"], where + ".joint_names")),
+        history_(context.policyHz,
                  params["smoothing_time_constant_ms"]
                      ? params["smoothing_time_constant_ms"].as<double>()
                      : 0.0) {
-    topic_ = Required<std::string>(params, "topic", where + ".params");
-    node_name_ = params["node_name"] ? params["node_name"].as<std::string>()
-                                     : "igris_c_sonic_motion_reference";
-    namespace_ =
-        params["namespace"] ? params["namespace"].as<std::string>() : "";
-    // Only direct VR references use the headset's active-state correction.
-    // Generated walking references have their own heading and must not react
-    // to an unrelated headset pause. Custom topic users can opt in explicitly.
-    active_topic_ =
-        params["active_topic"]
-            ? params["active_topic"].as<std::string>()
-            : (topic_ == "/gmr/teleop/retarget_frame" ? "/gmr/teleop/active"
-                                                      : "");
-    domain_id_ = params["domain_id"]
-                     ? params["domain_id"].as<int>()
-                     : context.env.applicationConfig().robot.domain_id;
-    qos_depth_ = params["qos_depth"] ? params["qos_depth"].as<int>() : 1;
-    best_effort_ =
-        params["best_effort"] ? params["best_effort"].as<bool>() : true;
-    anchor_body_name_ = params["anchor_body"]
-                            ? params["anchor_body"].as<std::string>()
-                            : "base_link";
-    if (anchor_body_name_.empty())
-      throw std::runtime_error(where + ".params.anchor_body must not be empty");
-    const YAML::Node names = params["joint_names"];
-    if (!names || !names.IsSequence() || names.size() == 0)
-      throw std::runtime_error(where + ".params.joint_names is required");
-    for (const auto &name : names)
-      joint_names_.push_back(name.as<std::string>());
+    yaml::checkKeys(params,
+                    {"topic", "anchor_body", "joint_names",
+                     "smoothing_time_constant_ms", "qos_depth", "best_effort"},
+                    where);
+    qos_.depth = params["qos_depth"] ? params["qos_depth"].as<uint32_t>() : 1;
+    if (params["best_effort"] && !params["best_effort"].as<bool>())
+      qos_.reliability = igris_c_sdk::QosProfile::Reliability::Reliable;
+    if (topic_.empty() || anchor_name_.empty() ||
+        joint_names_.size() != kJointCount || qos_.depth == 0)
+      throw std::runtime_error(
+          where +
+          ": expected a topic, anchor, 31 joints and positive QoS depth");
   }
 
-  ~RosMotionSource() override { stop(); }
+  ~DdsMotionSource() override { stop(); }
 
   void configureResume(std::chrono::milliseconds timeout,
                        std::size_t frame_count) override {
@@ -531,99 +490,41 @@ public:
       throw std::runtime_error("invalid motion resume timeout/history size");
     resume_after_ = timeout;
     resume_frame_count_ = frame_count;
-    // The command term owns robot-relative alignment for this mode. Do not
-    // also apply the legacy operator-pause heading offset in the source.
-    active_topic_.clear();
   }
 
   bool start() override {
-    rclcpp::InitOptions init;
-    init.set_domain_id(domain_id_);
-    context_ = std::make_shared<rclcpp::Context>();
-    context_->init(0, nullptr, init);
-    rclcpp::NodeOptions options;
-    options.context(context_);
-    node_ = rclcpp::Node::make_shared(node_name_, namespace_, options);
-    auto qos = rclcpp::SensorDataQoS().keep_last(qos_depth_);
-    qos.reliability(best_effort_ ? RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT
-                                 : RMW_QOS_POLICY_RELIABILITY_RELIABLE);
-    subscription_ = node_->create_subscription<std_msgs::msg::String>(
-        topic_, qos, [this](const std_msgs::msg::String &message) {
-          try {
-            ingest(message.data);
-          } catch (const std::exception &) {
-            // Ignore malformed frames and keep the last valid reference.
-          }
-        });
-    // The publisher retains the current state; receive it when inference
-    // starts after teleop so an already-active session is not a resume edge.
-    auto active_qos = rclcpp::QoS(1).reliable().transient_local();
-    if (!active_topic_.empty())
-      active_subscription_ = node_->create_subscription<std_msgs::msg::Bool>(
-          active_topic_, active_qos,
-          [this](const std_msgs::msg::Bool &message) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (message.data == active_ && active_state_known_)
-              return;
-            if (!message.data) {
-              if (!history_.empty()) {
-                hold_yaw_ =
-                    std::remainder(rootYaw(latest_root_rot_) + yaw_offset_,
-                                   2.0 * std::acos(-1.0));
-                hold_yaw_valid_ = true;
-              }
-              pause_seen_ = true;
-              resume_pending_ = false;
-              frames_until_resume_plus_five_ = 0;
-            } else {
-              resume_pending_ = pause_seen_ && hold_yaw_valid_;
-              pause_seen_ = false;
-            }
-            active_ = message.data;
-            active_state_known_ = true;
-          });
-    rclcpp::ExecutorOptions executor_options;
-    executor_options.context = context_;
-    executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(
-        executor_options);
-    executor_->add_node(node_);
     timing_started_at_ = Clock::now();
-    if (resume_after_.count() > 0)
-      timing_timer_ = node_->create_wall_timer(std::chrono::seconds(5),
-                                               [this] { reportTiming(); });
-    thread_ = std::thread([this] { executor_->spin(); });
-    return true;
+    subscription_ =
+        std::make_unique<igris_c_sdk::Subscriber<Joy_>>(topic_, qos_);
+    return subscription_->init([this](const Joy_ &sample) {
+      try {
+        ingest(sample);
+      } catch (const std::exception &) {
+        // An invalid packet must not replace a valid reference or extend its
+        // lifetime.
+      }
+    });
   }
 
   void stop() override {
-    if (executor_)
-      executor_->cancel();
-    if (thread_.joinable())
-      thread_.join();
-    executor_.reset();
-    timing_timer_.reset();
-    active_subscription_.reset();
-    subscription_.reset();
-    node_.reset();
-    if (context_ && context_->is_valid())
-      context_->shutdown("motion source stopped");
-    context_.reset();
+    if (subscription_) {
+      subscription_->stop();
+      subscription_.reset();
+    }
   }
 
   void reset() override {
     std::lock_guard<std::mutex> lock(mutex_);
-    // A policy reset also happens on low-level mode re-entry. Clear the
-    // command history, but keep the VR heading correction across that reset.
     history_.clear();
     stream_epoch_ = 0;
     stream_state_ = StreamState::STOPPED;
-    received_at_ = Clock::time_point{};
+    received_at_ = {};
     timing_source_stamp_.reset();
-    frames_until_resume_plus_five_ = 0;
   }
 
   bool waitUntilReady(std::size_t frame_count,
                       std::chrono::milliseconds timeout) override {
+    reportTiming();
     std::unique_lock<std::mutex> lock(mutex_);
     return ready_.wait_for(lock, timeout,
                            [&] { return history_.ready(frame_count); });
@@ -631,18 +532,10 @@ public:
 
   bool frames(uint64_t, std::size_t frame_count,
               std::vector<MotionReferenceFrame> &output) override {
+    reportTiming();
     std::lock_guard<std::mutex> lock(mutex_);
     updateStreamTimeout(Clock::now());
-    if (!history_.frames(frame_count, output))
-      return false;
-    // Rotate the whole requested window, including frames received before
-    // resume, by the same current world yaw.
-    const Eigen::Quaterniond yaw_correction(
-        Eigen::AngleAxisd(yaw_offset_, Eigen::Vector3d::UnitZ()));
-    for (auto &frame : output)
-      for (auto &orientation : frame.world_from_body)
-        orientation = (yaw_correction * orientation).normalized();
-    return true;
+    return history_.frames(frame_count, output);
   }
 
   bool stale(Clock::time_point now,
@@ -655,6 +548,63 @@ public:
 private:
   enum class StreamState { STOPPED, RUNNING };
 
+  void ingest(const Joy_ &sample) {
+    const auto received_at = Clock::now();
+    const std::string_view tag(sample.header().frame_id());
+    if (tag.size() > 16384 ||
+        tag.substr(0, kReferenceTag.size()) != kReferenceTag)
+      return;
+
+    const auto metadata =
+        YAML::Load(std::string(tag.substr(kReferenceTag.size())));
+    const auto stamp = SourceStamp(metadata["record_meta"]);
+    auto bodies =
+        yaml::readNames(metadata["link_body_list"], "reference body names");
+    if (bodies.size() > 256)
+      return;
+    auto frame =
+        DecodeFrame(sample, std::move(bodies), joint_names_, anchor_name_);
+    const auto receipt_unix_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count();
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    updateStreamTimeout(received_at);
+    if (!history_.accepts(stamp)) {
+      ++timing_duplicates_;
+      return;
+    }
+    if (history_.timelineChanged(stamp)) {
+      ++timing_session_changes_;
+      if (stream_state_ == StreamState::RUNNING)
+        ++timing_stops_;
+      stream_state_ = StreamState::STOPPED;
+      std::clog << "[Reference RESET] Source session/clock changed.\n";
+    }
+    const bool starting = history_.empty();
+    const bool resumed = !starting && stream_state_ == StreamState::STOPPED;
+    frame.sequence = stamp.frame_index;
+    frame.received_at = received_at;
+    frame.stream_epoch = resumed ? ++stream_epoch_ : stream_epoch_;
+    if (resumed) {
+      history_.reseed(std::move(frame), received_at, stamp,
+                      resume_frame_count_);
+      ++timing_resumes_;
+      std::clog
+          << "[Reference RESUMED #" << stream_epoch_
+          << "] History rebuilt; heading will align on next policy step.\n";
+    } else {
+      history_.append(std::move(frame), received_at, stamp);
+    }
+    if (starting)
+      std::clog << "[Reference STARTED] Collecting initial history.\n";
+    stream_state_ = StreamState::RUNNING;
+    recordTiming(received_at, stamp, receipt_unix_ms);
+    received_at_ = received_at;
+    ready_.notify_all();
+  }
+
   void reportTiming() {
     std::string line;
     {
@@ -663,6 +613,8 @@ private:
       updateStreamTimeout(now);
       const double elapsed =
           std::chrono::duration<double>(now - timing_started_at_).count();
+      if (elapsed < 5.0)
+        return;
       const double age =
           history_.empty()
               ? -1.
@@ -690,7 +642,7 @@ private:
           << TimingStatistics::header() << '\n'
           << timing_arrivals_.row("Reference arrival gap") << '\n'
           << timing_source_gaps_.row("Source timestamp gap") << '\n'
-          << timing_publish_age_.row("Producer -> ROS age") << '\n';
+          << timing_publish_age_.row("Producer -> DDS age") << '\n';
       line = out.str();
       timing_arrivals_.clear();
       timing_source_gaps_.clear();
@@ -698,340 +650,66 @@ private:
       timing_accepted_ = timing_duplicates_ = 0;
       timing_started_at_ = now;
     }
-    RCLCPP_INFO(node_->get_logger(), "%s", line.c_str());
+    std::clog << line;
   }
 
-  void
-  recordTiming(Clock::time_point received_at,
-               const std::optional<MotionReferenceHistory::SourceStamp> &stamp,
-               int64_t receipt_unix_ms) {
+  void recordTiming(Clock::time_point received_at,
+                    const MotionReferenceHistory::SourceStamp &stamp,
+                    int64_t receipt_unix_ms) {
     ++timing_accepted_;
     if (received_at_ != Clock::time_point{})
       timing_arrivals_.add(
           std::chrono::duration<double, std::milli>(received_at - received_at_)
               .count());
-    if (stamp) {
-      timing_publish_age_.add(
-          static_cast<double>(receipt_unix_ms - stamp->unix_ms));
-      if (timing_source_stamp_ &&
-          stamp->session == timing_source_stamp_->session &&
-          stamp->source_timestamp_ns.has_value() ==
-              timing_source_stamp_->source_timestamp_ns.has_value()) {
-        const auto current =
-            stamp->source_timestamp_ns.value_or(stamp->unix_ms * 1000000LL);
-        const auto previous =
-            timing_source_stamp_->source_timestamp_ns.value_or(
-                timing_source_stamp_->unix_ms * 1000000LL);
-        timing_source_gaps_.add((current - previous) / 1e6);
-      }
+    timing_publish_age_.add(
+        static_cast<double>(receipt_unix_ms - stamp.unix_ms));
+    if (timing_source_stamp_ &&
+        stamp.session == timing_source_stamp_->session &&
+        stamp.source_timestamp_ns.has_value() ==
+            timing_source_stamp_->source_timestamp_ns.has_value()) {
+      const auto current =
+          stamp.source_timestamp_ns.value_or(stamp.unix_ms * 1000000LL);
+      const auto previous = timing_source_stamp_->source_timestamp_ns.value_or(
+          timing_source_stamp_->unix_ms * 1000000LL);
+      timing_source_gaps_.add((current - previous) / 1e6);
     }
     timing_source_stamp_ = stamp;
   }
 
   // Called under mutex, including on ingestion: recovery must work even when
   // no policy read happened during the outage. Only accepted unique frames
-  // advance received_at_; repeated Redis/ROS deliveries never extend RUNNING.
+  // advance received_at_; repeated deliveries never extend RUNNING.
   void updateStreamTimeout(Clock::time_point now) const {
     if (resume_after_.count() > 0 && stream_state_ == StreamState::RUNNING &&
         now - received_at_ > resume_after_) {
       stream_state_ = StreamState::STOPPED;
       ++timing_stops_;
-      RCLCPP_INFO(node_->get_logger(),
-                  "[Reference STOPPED] No new frame for %lld ms (limit %lld). "
-                  "Holding references; policy continues.",
-                  static_cast<long long>(
-                      std::chrono::duration_cast<std::chrono::milliseconds>(
-                          now - received_at_)
-                          .count()),
-                  static_cast<long long>(resume_after_.count()));
+      std::clog << "[Reference STOPPED] No new frame for "
+                << std::chrono::duration_cast<std::chrono::milliseconds>(
+                       now - received_at_)
+                       .count()
+                << " ms (limit " << resume_after_.count()
+                << "). Holding references.\n";
     }
   }
 
-  static double rootYaw(const std::array<double, 4> &root) {
-    const Eigen::Quaterniond rotation(root[0], root[1], root[2], root[3]);
-    const Eigen::Matrix3d matrix = rotation.normalized().toRotationMatrix();
-    return std::atan2(matrix(1, 0), matrix(0, 0));
-  }
-
-  static double rootYawRate(const Eigen::Quaterniond &root,
-                            const Eigen::Vector3d &world_angular_velocity) {
-    const Eigen::Vector3d heading = root * Eigen::Vector3d::UnitX();
-    const Eigen::Vector3d heading_rate = world_angular_velocity.cross(heading);
-    const double horizontal_norm_squared =
-        heading.x() * heading.x() + heading.y() * heading.y();
-    if (horizontal_norm_squared < 1.0e-8)
-      return 0.0;
-    return (heading.x() * heading_rate.y() - heading.y() * heading_rate.x()) /
-           horizontal_norm_squared;
-  }
-
-  void logRootYaw(const char *stage, uint64_t sequence,
-                  const std::array<double, 4> &root) const {
-    const double yaw = rootYaw(root);
-    RCLCPP_INFO(node_->get_logger(),
-                "motion yaw [%s] seq=%llu yaw=%.6f rad "
-                "root_rot(wxyz)=[%.6f, %.6f, %.6f, %.6f]",
-                stage, static_cast<unsigned long long>(sequence), yaw, root[0],
-                root[1], root[2], root[3]);
-  }
-
-  void ingest(const std::string &payload) {
-    const auto received_at = Clock::now();
-    const auto receipt_unix_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch())
-            .count();
-    const auto stamp = SourceStamp(payload);
-    // Placeholders/unstamped fallback poses must never count as recovery.
-    if (resume_after_.count() > 0 && !stamp)
-      return;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      updateStreamTimeout(received_at);
-      // The bridge can retransmit its latest value faster than GMR produces.
-      // Reject known identities before decoding all joint/body arrays. Check
-      // again on commit below because a policy reset can clear the history.
-      if (!history_.accepts(stamp)) {
-        ++timing_duplicates_;
-        return;
-      }
-    }
-    std::vector<double> q, qd, root, local;
-    std::vector<std::string> bodies;
-    if (!NumberArray(payload, "dof_pos", q) ||
-        !NumberArray(payload, "dof_vel", qd) ||
-        !NumberArray(payload, "root_rot", root) || root.size() < 4 ||
-        !StringArray(payload, "link_body_list", bodies) ||
-        !NumberArray(payload, "keybody_rot_local", local) ||
-        q.size() != joint_names_.size() || qd.size() != joint_names_.size() ||
-        local.size() != bodies.size() * 4)
-      return;
-    MotionReferenceFrame frame;
-    frame.sequence = ++sequence_;
-    frame.received_at = received_at;
-    frame.joint_names = joint_names_;
-    frame.joint_position = Eigen::Map<Eigen::VectorXd>(q.data(), q.size());
-    frame.joint_velocity = Eigen::Map<Eigen::VectorXd>(qd.data(), qd.size());
-    if (!frame.joint_position.allFinite() || !frame.joint_velocity.allFinite())
-      return;
-    Eigen::Quaterniond root_rotation(root[0], root[1], root[2], root[3]);
-    if (!std::isfinite(root_rotation.norm()) || root_rotation.norm() < 1.0e-12)
-      return;
-    root_rotation.normalize();
-    frame.anchor_body_name = anchor_body_name_;
-    frame.body_names = bodies;
-    for (std::size_t i = 0; i < frame.body_names.size(); ++i) {
-      Eigen::Quaterniond local_rotation(local[i * 4], local[i * 4 + 1],
-                                        local[i * 4 + 2], local[i * 4 + 3]);
-      if (!std::isfinite(local_rotation.norm()) ||
-          local_rotation.norm() < 1.0e-12)
-        return;
-      frame.world_from_body.push_back(
-          (root_rotation * local_rotation.normalized()).normalized());
-    }
-
-    std::vector<double> body_position;
-    if (NumberArray(payload, "keybody_pos_local", body_position) &&
-        body_position.size() == bodies.size() * 3) {
-      frame.anchor_from_body_position.reserve(bodies.size());
-      for (std::size_t i = 0; i < bodies.size(); ++i)
-        frame.anchor_from_body_position.emplace_back(body_position[i * 3],
-                                                     body_position[i * 3 + 1],
-                                                     body_position[i * 3 + 2]);
-    }
-
-    // GMR may omit the anchor from key bodies. Add it explicitly so command
-    // configurations can consistently select it by name.
-    const auto anchor = std::find(frame.body_names.begin(),
-                                  frame.body_names.end(), anchor_body_name_);
-    if (anchor == frame.body_names.end()) {
-      frame.body_names.insert(frame.body_names.begin(), anchor_body_name_);
-      frame.world_from_body.insert(frame.world_from_body.begin(),
-                                   root_rotation);
-      if (!frame.anchor_from_body_position.empty())
-        frame.anchor_from_body_position.insert(
-            frame.anchor_from_body_position.begin(), Eigen::Vector3d::Zero());
-    } else {
-      const std::size_t index = static_cast<std::size_t>(
-          std::distance(frame.body_names.begin(), anchor));
-      frame.world_from_body[index] = root_rotation;
-      if (!frame.anchor_from_body_position.empty())
-        frame.anchor_from_body_position[index].setZero();
-    }
-
-    std::vector<double> root_position;
-    if (NumberArray(payload, "root_pos", root_position) &&
-        root_position.size() >= 3) {
-      frame.world_anchor_position =
-          Eigen::Vector3d(root_position[0], root_position[1], root_position[2]);
-      frame.world_anchor_position_valid =
-          frame.world_anchor_position.allFinite();
-    }
-    std::vector<double> root_velocity;
-    if (NumberArray(payload, "root_vel", root_velocity) &&
-        root_velocity.size() >= 3) {
-      frame.anchor_linear_velocity =
-          root_rotation.conjugate() *
-          Eigen::Vector3d(root_velocity[0], root_velocity[1], root_velocity[2]);
-      frame.anchor_linear_velocity_valid =
-          frame.anchor_linear_velocity.allFinite();
-    }
-    std::vector<double> root_angular_velocity;
-    Eigen::Vector3d world_angular_velocity = Eigen::Vector3d::Zero();
-    if (NumberArray(payload, "root_angvel", root_angular_velocity) &&
-        root_angular_velocity.size() >= 3) {
-      world_angular_velocity =
-          Eigen::Vector3d(root_angular_velocity[0], root_angular_velocity[1],
-                          root_angular_velocity[2]);
-      frame.anchor_angular_velocity =
-          root_rotation.conjugate() * world_angular_velocity;
-      frame.anchor_angular_velocity_valid =
-          frame.anchor_angular_velocity.allFinite();
-    }
-    const uint64_t frame_sequence = frame.sequence;
-    bool log_initial = false;
-    bool log_resume = false;
-    bool log_resume_plus_five = false;
-    bool log_offset = false;
-    double offset_for_log = 0.0;
-    double target_for_log = 0.0;
-    const std::array<double, 4> root_components{root[0], root[1], root[2],
-                                                root[3]};
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      updateStreamTimeout(received_at);
-      if (!history_.accepts(stamp)) {
-        ++timing_duplicates_;
-        return;
-      }
-      if (resume_after_.count() > 0) {
-        if (history_.timelineChanged(stamp)) {
-          ++timing_session_changes_;
-          if (stream_state_ == StreamState::RUNNING)
-            ++timing_stops_;
-          stream_state_ = StreamState::STOPPED;
-          RCLCPP_INFO(node_->get_logger(),
-                      "[Reference RESET] Source session/clock changed.");
-        }
-        const bool starting = history_.empty();
-        const bool resumed = !starting && stream_state_ == StreamState::STOPPED;
-        if (resumed) {
-          ++stream_epoch_;
-          ++timing_resumes_;
-        }
-        frame.stream_epoch = stream_epoch_;
-        if (resumed) {
-          history_.reseed(std::move(frame), received_at, stamp,
-                          resume_frame_count_);
-          RCLCPP_INFO(node_->get_logger(),
-                      "[Reference RESUMED #%llu] History rebuilt; heading will "
-                      "align on next policy step.",
-                      static_cast<unsigned long long>(stream_epoch_));
-        } else {
-          history_.append(std::move(frame), received_at, stamp);
-        }
-        if (starting)
-          RCLCPP_INFO(node_->get_logger(),
-                      "[Reference STARTED] Collecting initial history.");
-        stream_state_ = StreamState::RUNNING;
-        recordTiming(received_at, stamp, receipt_unix_ms);
-        received_at_ = received_at;
-        latest_root_rot_ = root_components;
-        ready_.notify_all();
-        return;
-      }
-      const double raw_yaw = rootYaw(root_components);
-      if (!hold_yaw_valid_) {
-        hold_yaw_ = raw_yaw;
-        hold_yaw_valid_ = true;
-      }
-      const bool hold_heading =
-          (active_state_known_ && !active_) || resume_pending_;
-      if (hold_heading) {
-        yaw_offset_ =
-            std::remainder(hold_yaw_ - raw_yaw, 2.0 * std::acos(-1.0));
-        if (frame.anchor_angular_velocity_valid) {
-          // The world yaw correction changes with the raw heading while
-          // paused. Remove that heading rate from the local root velocity.
-          const double yaw_rate =
-              rootYawRate(root_rotation, world_angular_velocity);
-          frame.anchor_angular_velocity -=
-              root_rotation.conjugate() * (yaw_rate * Eigen::Vector3d::UnitZ());
-        }
-      }
-      if (!initial_logged_) {
-        log_initial = true;
-        initial_logged_ = true;
-      }
-      if (resume_pending_) {
-        log_resume = true;
-        log_offset = true;
-        offset_for_log = yaw_offset_;
-        target_for_log = hold_yaw_;
-        resume_pending_ = false;
-        frames_until_resume_plus_five_ = 5;
-      } else if (frames_until_resume_plus_five_ > 0 &&
-                 --frames_until_resume_plus_five_ == 0) {
-        log_resume_plus_five = true;
-      }
-      history_.append(std::move(frame), received_at, stamp);
-      received_at_ = received_at;
-      latest_root_rot_ = root_components;
-    }
-    if (log_initial)
-      logRootYaw("initial", frame_sequence, root_components);
-    if (log_resume)
-      logRootYaw("resume", frame_sequence, root_components);
-    if (log_offset)
-      RCLCPP_INFO(node_->get_logger(),
-                  "motion yaw hold target=%.6f rad offset=%.6f rad",
-                  target_for_log, offset_for_log);
-    if (log_resume_plus_five)
-      logRootYaw("resume+5", frame_sequence, root_components);
-    ready_.notify_all();
-  }
-
-  std::string topic_;
-  std::string node_name_;
-  std::string namespace_;
-  std::string active_topic_;
-  int domain_id_ = 0;
-  int qos_depth_ = 1;
-  bool best_effort_ = true;
-  std::string anchor_body_name_ = "base_link";
+  std::string topic_, anchor_name_;
   std::vector<std::string> joint_names_;
-  std::array<double, 4> latest_root_rot_{};
-  double hold_yaw_ = 0.0;
-  double yaw_offset_ = 0.0;
-  bool hold_yaw_valid_ = false;
-  bool active_state_known_ = false;
-  bool active_ = false;
-  bool pause_seen_ = false;
-  bool initial_logged_ = false;
-  bool resume_pending_ = false;
-  int frames_until_resume_plus_five_ = 0;
-  std::atomic<uint64_t> sequence_{0};
+  igris_c_sdk::QosProfile qos_ = igris_c_sdk::QosProfile::SensorData();
   mutable std::mutex mutex_;
   std::condition_variable ready_;
   MotionReferenceHistory history_;
-  std::chrono::milliseconds resume_after_{0};
+  std::chrono::milliseconds resume_after_{100};
   std::size_t resume_frame_count_{1};
   uint64_t stream_epoch_{0};
   mutable StreamState stream_state_{StreamState::STOPPED};
-  Clock::time_point received_at_{};
-  Clock::time_point timing_started_at_{};
-  uint64_t timing_accepted_{0}, timing_duplicates_{0}, timing_resumes_{0},
-      timing_session_changes_{0};
+  Clock::time_point received_at_{}, timing_started_at_{};
+  uint64_t timing_accepted_{0}, timing_duplicates_{0}, timing_resumes_{0};
+  uint64_t timing_session_changes_{0};
   mutable uint64_t timing_stops_{0};
   TimingStatistics timing_arrivals_, timing_source_gaps_, timing_publish_age_;
   std::optional<MotionReferenceHistory::SourceStamp> timing_source_stamp_;
-  rclcpp::TimerBase::SharedPtr timing_timer_;
-  rclcpp::Context::SharedPtr context_;
-  rclcpp::Node::SharedPtr node_;
-  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr subscription_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr active_subscription_;
-  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
-  std::thread thread_;
+  std::unique_ptr<igris_c_sdk::Subscriber<Joy_>> subscription_;
 };
 
 } // namespace
@@ -1050,12 +728,12 @@ createMotionReferenceSource(const YAML::Node &source,
   if (type == "onnx")
     return std::make_unique<OnnxMotionSource>(params, context,
                                               where + ".source");
-  if (type == "ros")
-    return std::make_unique<RosMotionSource>(params, context,
-                                             where + ".source");
+  if (type == "dds")
+    return std::make_unique<DdsMotionSource>(params, context,
+                                             where + ".source.params");
   throw std::runtime_error(where +
                            ": motion-reference commands support source types "
-                           "'onnx' and 'ros', got '" +
+                           "'onnx' and 'dds', got '" +
                            type + "'");
 }
 

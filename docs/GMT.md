@@ -1,34 +1,25 @@
 # GMT motion tracking
 
-Choose GMT to track a full-body motion reference from the ROS teleop producer.
+Choose GMT to track a full-body motion reference from the SDK DDS teleop producer.
 The reference supplies the leg motion as well as the upper-body pose.
 
-## Select a profile
-
-| Profile | Model and setup |
-| --- | --- |
-| `gmt_v1.1.1` | `1130-bones-augment-newcontact`. Use the teleop version specified in the deployment manual. [GMT v1.1.1 profile](../config/gmt_v1.1.1/README.md) |
-| `gmt_v1.1.0` | Use `igris_c_teleop_public v2.2.0`. [GMT v1.1.0 profile](../config/gmt_v1.1.0/README.md) |
-
-Use the deployment manual's exact commands and compatible teleop version. For
-earlier GMT release tags, the original deployment guide specifies
-`igris_c_teleop_public v2.1.3`. Follow the deployment's startup procedure and
-place the robot in a pose compatible with the reference before entering teleop.
+The bundled `gmt_v1.1.0` profile requires a version of `igris_c_teleop_public`
+that publishes v2 reference messages over DDS. Follow the deployment's robot
+setup and place the robot in a pose compatible with the reference before entering teleop.
 The GMT v1.1.0 deployment guidance recommends starting from walk mode before
-switching to teleop to reduce the startup jolt.
+switching to teleop to reduce the startup jolt. [GMT v1.1.0 profile](../config/gmt_v1.1.0/README.md)
 
 ## Run GMT
 
 1. Build the node from the inference repository. [Build instructions](../README.md#build)
-2. Match the robot DDS domain and namespace in `params.yaml` or
-   `params_direct.yaml`. Match both ROS source domains in `command.yaml` to
-   the teleop producer's ROS domain. Both domains default to `0` and the
-   robot namespace defaults to `igris_c_IG00`.
-3. Start the ROS teleop publisher, then run the selected profile. For
-   `gmt_v1.1.1`, run the command below from the inference repository root.
+2. Match the DDS domain and namespace across the robot, the teleop producer,
+   and `params.yaml` or `params_direct.yaml`. The bundled defaults are domain
+   `0` and namespace `igris_c_IG00`.
+3. Start `igris_c_teleop_public` with `--target robot`, then run the command
+   below from the inference repository root.
 
 ```bash
-pixi run --locked run --config config/gmt_v1.1.1/params.yaml
+pixi run --locked run --config config/gmt_v1.1.0/params.yaml
 ```
 
 Use `params_direct.yaml` from the same directory for direct arm control. The
@@ -44,9 +35,8 @@ startup and recovery details in the configuration reference. [Runtime behavior](
 
 ## Model and reference contract
 
-Both profiles use a 50 Hz policy loop and a 300 Hz control loop. Keep each
-model paired with its observation layout, action scales, gains, and reference
-history.
+Both arm modes use a 50 Hz policy loop and a 300 Hz control loop. Keep the model
+paired with its observation layout, action scales, gains, and reference history.
 
 | Tensor | Direction | Size | Contents |
 | --- | --- | ---: | --- |
@@ -54,15 +44,13 @@ history.
 | `motion_reference` | Input | 485 | Five reference samples spanning 400 ms |
 | `actions` | Output | 23 | Joint actions in policy order |
 
-Both motion command terms subscribe to ROS `/gmr/teleop/retarget_frame` using
-best-effort QoS and depth 1. The ROS `std_msgs/msg/String` payload contains
-`dof_pos`, `dof_vel`, `root_rot` (WXYZ), `link_body_list`, and
-`keybody_rot_local` (WXYZ). Include `keybody_pos_local`, `root_vel`, and
+Both motion command terms subscribe to `<namespace>/teleop/retarget_frame`
+using best-effort QoS and depth 1. Include `keybody_pos_local`, `root_vel`, and
 `root_angvel` for the bundled policy's body position and velocity inputs.
 `root_pos` supplies anchor height when a configuration uses it.
 The `joint_names` lists in `command.yaml` define the order of the 31 incoming
 joint positions and velocities. The separate `motion_command` term uses the
-latest unsmoothed frame for direct targets.
+latest unsmoothed frame for direct targets. [SDK reference message format](RETARGET_DDS.md)
 
 ## Timestamp-based motion resampling
 
@@ -72,7 +60,7 @@ arrival jitter. The runtime interpolates stored frames at `policy.rate_hz`,
 using device timestamps when available and producer Unix timestamps
 otherwise. The newest received frame bounds the interpolation window.
 
-At 50 Hz, both GMT profiles resample at 20 ms intervals and select five
+At 50 Hz, both GMT arm modes resample at 20 ms intervals and select five
 samples at `[-400, -300, -200, -100, 0]` ms relative to the newest sample. This 400 ms window describes the model's past-motion input relative
 to the newest sample. Startup waits for the full history span. Recovery
 reseeds history from the first fresh pose.
@@ -83,18 +71,17 @@ before returning to the interpolated anchor frame.
 `source.params.smoothing_time_constant_ms` separately smooths accepted source
 updates (20 ms for the policy reference, 0 for direct targets).
 
-ROS streams automatically hold references after `stale_after_ms` (default 100)
+DDS streams hold references after `stale_after_ms` (default 100)
 without a unique local input. Policy inference continues with live robot state.
 The first fresh sample after a stop reseeds the window with its pose and zero
 reference velocities. Session changes do the same immediately. Startup and
 recovery align reference yaw to current robot yaw, preserving subsequent turns.
-Source timestamp gaps alone do not trigger recovery. Remove `heading_alignment`,
-`on_stale`, and `resume_on_fresh` from ROS command parameters.
+Source timestamp gaps alone do not trigger recovery.
 
 `params.current_joint_positions` can export selected `names` under a separate
-`signal` from the same history snapshot. `frame: current` uses the newest ROS
+`signal` from the same history snapshot. `frame: current` uses the newest DDS
 sample (ONNX window start). `frame: oldest` uses the chronological window start.
-Both profiles use a separate command to read direct targets from the latest
+Both arm modes use a separate command to read direct targets from the latest
 unfiltered frame.
 
 Every five seconds, source diagnostics report accepted Hz, history coverage,
@@ -103,24 +90,11 @@ gaps, and producer publication age.
 
 ## Session IDs and stream restarts
 
-The ROS `/gmr/teleop/retarget_frame` publisher supplies motion-stream
-identifiers in `record_meta`. The inference YAML has no session setting.
+The teleop producer adds a frame number, publication time, and session IDs
+automatically. Custom publishers set these in `record_meta`.
+[Timestamp fields](RETARGET_DDS.md#timestamps)
 
-| Field | Meaning and requirements |
-|---|---|
-| `frame_idx` | Required nonnegative frame counter. With `session_id`, it must strictly increase within a session. |
-| `unix_ms` | Required positive producer Unix timestamp in milliseconds. Used for resampling when device time is absent and for publication-age diagnostics. |
-| `session_id` | Optional nonempty producer session identifier. Keep it stable during a continuous stream and change it when restarting the producer or resetting its frame counter. |
-| `source_timestamp_ns` | Optional positive device timestamp in nanoseconds. When present, it supplies the resampling clock and must strictly increase within a session. |
-| `source_session_id` | Required and nonempty when `source_timestamp_ns` is present. Change it when restarting the device stream or resetting its clock. |
-
-With device timestamps, inference combines `session_id` (or its legacy
-fallback) and `source_session_id` to identify the stream. Changing either
-identifier starts a new timeline. `source_session_id` alone has no effect
-when `source_timestamp_ns` is absent. Device timestamps keep resampling
-independent of host-clock adjustments. Keep `unix_ms` in the payload.
-
-For the bundled GMT profiles, the first valid frame of a new session
+The first valid frame of a new session
 immediately rebuilds the history from that pose with zero reference
 velocities. The next policy step realigns reference yaw to current robot
 yaw. Logs report `[Reference RESET] Source session/clock changed.` followed
@@ -144,16 +118,16 @@ startup placeholders are ignored by the bundled profile.
 
 ## VR motion viewer
 
-The read-only viewer subscribes to the ROS reference and draws the keybody
-skeleton in the browser. Set `ROS_DOMAIN_ID` to the teleop producer's domain.
+The read-only viewer runs from `igris_c_teleop_public` and shows the incoming
+pose in a browser. Match its DDS settings to the producer.
 
 ```bash
-ROS_DOMAIN_ID=0 pixi run --locked joint-viewer
+pixi run --locked joint-viewer -- --dds-domain-id 0 --dds-namespace igris_c_IG00
 ```
 
 Open `http://127.0.0.1:8765`. Drag to orbit and scroll or pinch to zoom.
-Use `--topic` for a different ROS topic or `--host 0.0.0.0 --port 8765` for
-access from another machine. [Viewer source](../tools/vr_motion_viewer.py)
+Use `--topic` for a different bare DDS topic or `--host 0.0.0.0` for access
+from another machine.
 
 ## Release notes
 
