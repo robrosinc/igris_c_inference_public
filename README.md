@@ -27,14 +27,10 @@ recorded motion ONNX sources.
 
 ### 1.1.1
 
-- Updated the motion-tracking model to `1120-v1.0.0-finetune` for improved
-  performance, packaged as [`gmt_v1.1.1`](config/gmt_v1.1.1/README.md).
-- Retained only the `gmt_v1.1.1` profile. Previous profiles remain available
-  in their corresponding Git release tags.
-- Updated bundled robot/ROS domains to `91`, robot namespace to
-  `igris_c_5e0974f3`, and wrist damping gains to `1.0`.
-- Direct arm control can be configured using the commented action block;
-  separate direct-mode configuration files are no longer bundled.
+- Improved motion-tracking performance with the `1120-v1.0.0-finetune` model.
+- Replaced `gmt_v1.1.0` with [`gmt_v1.1.1`](config/gmt_v1.1.1/README.md).
+- Updated deployment defaults (domain `91`, namespace `igris_c_5e0974f3`,
+  wrist damping `1.0`); direct arm mode uses the commented action block.
 
 ### 1.1.0
 
