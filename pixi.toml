@@ -26,3 +26,15 @@ qpoases = "3.2.2.*"
 build = { cmd = "bash tools/build_pixi.sh" }
 verify = { cmd = "bash tools/verify_pixi_build.sh" }
 run = { cmd = "bash tools/run_pixi.sh" }
+
+[feature.viewer.dependencies]
+python = "3.12.*"
+
+[feature.viewer.pypi-dependencies]
+igris_c_sdk = { url = "https://github.com/robrosinc/igris_c_sdk_public/raw/v2.1.1/dist/igris_c_sdk-2.1.1-py3-none-any.whl" }
+
+[feature.viewer.tasks]
+joint-viewer = { cmd = "python -I tools/vr_motion_viewer.py", description = "Read-only DDS motion viewer" }
+
+[environments]
+viewer = { features = ["viewer"], no-default-feature = true }

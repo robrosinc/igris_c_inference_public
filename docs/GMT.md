@@ -118,16 +118,8 @@ startup placeholders are ignored by the bundled profile.
 
 ## VR motion viewer
 
-The read-only viewer runs from `igris_c_teleop_public` and shows the incoming
-pose in a browser. Match its DDS settings to the producer.
-
-```bash
-pixi run --locked joint-viewer -- --dds-domain-id 0 --dds-namespace igris_c_IG00
-```
-
-Open `http://127.0.0.1:8765`. Drag to orbit and scroll or pinch to zoom.
-Use `--topic` for a different bare DDS topic or `--host 0.0.0.0` for access
-from another machine.
+Use the read-only viewer to inspect the incoming pose before starting tracking.
+[VR motion viewer setup](../README.md#vr-motion-viewer)
 
 ## Release notes
 
