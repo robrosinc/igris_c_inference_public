@@ -3,7 +3,7 @@
 `igris_c_inference_public` runs configurable ONNX policies on IGRIS-C. A policy
 directory selects robot state processing, named command terms, observation
 terms, action processing, and the model itself. This release bundles the
-`gmt_v1.1.0` motion-tracking policy. Use the corresponding Git release tag for
+`gmt_v1.1.1` motion-tracking policy. Use the corresponding Git release tag for
 previous model versions and their instructions. The runtime also supports
 other policy configurations with different command sources, ONNX inputs, and
 joint subsets.
@@ -25,10 +25,21 @@ recorded motion ONNX sources.
 
 ## Release notes
 
+### 1.1.1
+
+- Updated the motion-tracking model to `1120-v1.0.0-finetune` for improved
+  performance, packaged as [`gmt_v1.1.1`](config/gmt_v1.1.1/README.md).
+- Retained only the `gmt_v1.1.1` profile. Previous profiles remain available
+  in their corresponding Git release tags.
+- Updated bundled robot/ROS domains to `91`, robot namespace to
+  `igris_c_5e0974f3`, and wrist damping gains to `1.0`.
+- Direct arm control can be configured using the commented action block;
+  separate direct-mode configuration files are no longer bundled.
+
 ### 1.1.0
 
 - Updated the motion-tracking model to a more stable version, packaged as
-  [`gmt_v1.1.0`](config/gmt_v1.1.0/README.md).
+  `gmt_v1.1.0` (available in its Git release tag).
 - Added [recommended network settings](#network-settings) for more stable
   teleoperation communication.
 - Added motion streaming with timestamp-based history, reference holding on
@@ -38,11 +49,11 @@ recorded motion ONNX sources.
 
 ## Safety
 
-**This GMT v1.1.0 release must be used with `igris_c_teleop_public v2.2.0`.**
-To use a previous model version, check out its corresponding Git release tag
-and use it with **`igris_c_teleop_public v2.1.3`**.
+**This GMT v1.1.1 release must be used with `igris_c_teleop_public v2.2.0`.**
+For previous model versions, check out the corresponding Git release tag
+and follow its documented teleop version requirements.
 
-**Use GMT v1.1.0 only with the `igris_c_teleop_public` version specified in the
+**Use GMT v1.1.1 only with the `igris_c_teleop_public` version specified in the
 deployment manual, and follow the exact commands provided there. An
 incompatible version or incorrect command can cause sudden robot motion.**
 
@@ -92,7 +103,7 @@ igris_c:
 This is the robot controller file, not the policy directory's `robot.yaml`.
 Restart IGRIS-C through the normal robot procedure after changing it.
 For direct arm control, use the arm-only gravity compensation settings in the
-[GMT v1.1.0 profile guide](config/gmt_v1.1.0/README.md).
+[GMT v1.1.1 profile guide](config/gmt_v1.1.1/README.md).
 
 ## Build and run
 
@@ -137,12 +148,12 @@ the required human safety review:
 
 ```bash
 pixi run --locked run \
-  --config "$PWD/config/gmt_v1.1.0/params.yaml"
+  --config "$PWD/config/gmt_v1.1.1/params.yaml"
 ```
 
 Run this command from the repository root. The bundled `params.yaml` uses DDS
-domain `0`, robot namespace `igris_c_f90b76f7`, and a ROS motion-reference
-source on domain `0`. Set these values for your robot and producer before use.
+domain `91`, robot namespace `igris_c_5e0974f3`, and a ROS motion-reference
+source on domain `91`. Set these values for your robot and producer before use.
 The command-line options `--domain-id`, `--namespace`, and `--cyclonedds-xml`
 override the corresponding robot transport settings in `params.yaml`; the ROS
 source domain is set separately in `command.yaml`.
@@ -150,7 +161,7 @@ source domain is set separately in `command.yaml`.
 ### Network settings
 
 For teleoperation, we recommend setting `robot.cyclonedds_xml_path` in the
-selected `params.yaml` or `params_direct.yaml` to
+selected `params.yaml` to
 `/robros/configs/cyclonedds/cyclonedds.xml`:
 
 ```yaml
@@ -171,9 +182,10 @@ export CYCLONEDDS_URI=file:///robros/configs/cyclonedds/cyclonedds.xml
 
 ## Policy directories
 
-[`config/gmt_v1.1.0`](config/gmt_v1.1.0) is the current deployment profile.
-`params.yaml` uses policy arms and eight direct wrist/neck joints;
-`params_direct.yaml` selects 17 direct upper-body joints.
+[`config/gmt_v1.1.1`](config/gmt_v1.1.1) is the current deployment profile.
+`params.yaml` uses policy arms and eight direct wrist/neck joints.
+For direct arm control, select the commented 17-joint `motion_command` block
+in `action.yaml` in place of the active eight-joint block.
 The profile guide documents both modes and their controller settings.
 Copy the current profile to create a policy with its own model and
 configuration:
@@ -234,7 +246,7 @@ term-specific `params`. Observations retrieve its processed vector by name:
   update_at: policy
 ```
 
-See the bundled [`command.yaml`](config/gmt_v1.1.0/command.yaml) for the
+See the bundled [`command.yaml`](config/gmt_v1.1.1/command.yaml) for the
 `motion` and `motion_command` source definitions.
 
 The generic `motion_reference` composes configured joint, body,
@@ -271,7 +283,7 @@ between stored frames at `policy.rate_hz`, using device timestamps when
 available, otherwise producer Unix timestamps. It does not predict poses
 beyond the newest received frame or remove network latency.
 
-At 50 Hz, GMT v1.1.0 resamples at 20 ms intervals, then selects five samples
+At 50 Hz, GMT v1.1.1 resamples at 20 ms intervals, then selects five samples
 at stride five: `[-400, -300, -200, -100, 0]` ms relative to the newest accepted
 sample. This 400 ms window is the model's past-motion input, not a temporary
 resampling buffer or an added 400 ms playback delay. Startup waits for the
@@ -298,7 +310,7 @@ ROS payloads identify frames and stream restarts through `record_meta`; see
 `params.current_joint_positions` can export selected `names` under a separate
 `signal` from the same history snapshot. `frame: current` uses the newest ROS
 sample (ONNX window start); `frame: oldest` uses the chronological window start.
-The GMT v1.1.0 profile retains its separate unfiltered, latest-frame direct
+The GMT v1.1.1 profile retains its separate unfiltered, latest-frame direct
 command.
 
 Every five seconds, source diagnostics report accepted Hz, history coverage,
@@ -332,7 +344,7 @@ identifier starts a new timeline. `source_session_id` alone has no effect
 when `source_timestamp_ns` is absent. Device timestamps keep resampling
 independent of host-clock adjustments; `unix_ms` is still required.
 
-For the bundled GMT v1.1.0 profile, the first valid frame of a new session
+For the bundled GMT v1.1.1 profile, the first valid frame of a new session
 immediately rebuilds the history from that pose with zero reference
 velocities. The next policy step realigns reference yaw to current robot
 yaw. This does not wait for the 100 ms input timeout or interpolate between
@@ -379,9 +391,9 @@ robot-frame terms are `frame_ang_vel` and `frame_projected_gravity`.
 `last_actions` requires `params.name` and reads the named term's raw ONNX
 action before clipping, filtering, scaling, or safety processing.
 
-## GMT v1.1.0 motion tracking
+## GMT v1.1.1 motion tracking
 
-The bundled [`policy.onnx`](config/gmt_v1.1.0/policy.onnx) runs at 50 Hz with
+The bundled [`policy.onnx`](config/gmt_v1.1.1/policy.onnx) runs at 50 Hz with
 the following input/output contract:
 
 | Tensor | Direction | Size | Values |
@@ -391,7 +403,7 @@ the following input/output contract:
 | `actions` | Output | 23 | Policy actions for the configured joints |
 
 The model, observation layout, action scales, and gains form a matched
-configuration. See the [profile guide](config/gmt_v1.1.0/README.md) for policy
+configuration. See the [profile guide](config/gmt_v1.1.1/README.md) for policy
 arm control and direct joint overwrite modes. Previous model contracts and
 launch instructions are available in their Git release tags.
 
@@ -407,7 +419,7 @@ but are not ONNX action outputs:
 | `joint_position` | 23 | `actions` from `policy.onnx` |
 | `motion_command` | 8 | `motion_command` ROS reference |
 
-The action order and gains are in [`action.yaml`](config/gmt_v1.1.0/action.yaml).
+The action order and gains are in [`action.yaml`](config/gmt_v1.1.1/action.yaml).
 The bundled profile uses `safe_joint_position` for the policy joints and
 `motion_command_action` for wrist and neck targets. Before low-level control,
 place the robot in a pose compatible with the reference. The node does not
@@ -415,11 +427,10 @@ perform a stand-to-motion interpolation.
 
 ### Live ROS motion reference
 
-Both command terms in the bundled [`command.yaml`](config/gmt_v1.1.0/command.yaml)
-subscribe to `/gmr/teleop/retarget_frame` on ROS domain `0` with best-effort
-QoS. The teleop producer defaults to ROS domain `91`, so start it with
-`--ros_domain_id 0` or change **both** `domain_id` entries in `command.yaml`
-to `91`. The robot DDS domain is configured separately in `params.yaml`.
+Both command terms in the bundled [`command.yaml`](config/gmt_v1.1.1/command.yaml)
+subscribe to `/gmr/teleop/retarget_frame` on ROS domain `91` with best-effort
+QoS. Start the teleop producer with `--ros_domain_id 91` to match both
+`domain_id` entries in `command.yaml`. The robot DDS domain is configured separately in `params.yaml`.
 
 Use the teleop version and full launch command specified in the deployment
 manual. The following example shows the domain and namespace arguments for
@@ -427,8 +438,8 @@ the bundled configuration:
 
 ```bash
 # From the igris_c_teleop_public repository, using the bundled robot namespace:
-pixi run teleop -- --dds_namespace igris_c_f90b76f7 \
-  --dds_domain_id 0 --ros_domain_id 0 --target robot
+pixi run teleop -- --dds_namespace igris_c_5e0974f3 \
+  --dds_domain_id 91 --ros_domain_id 91 --target robot
 ```
 
 The ROS `std_msgs/msg/String` payload must contain `dof_pos`, `dof_vel`,
@@ -441,7 +452,7 @@ The `motion` command builds the policy reference from joint and body data;
 the separate `motion_command` term supplies direct joint position targets.
 By default, the action uses its first eight values for wrists and neck. The
 direct mode also applies arm and waist-yaw targets, for 17 joints total; see
-the [GMT v1.1.0 profile guide](config/gmt_v1.1.0/README.md).
+the [GMT v1.1.1 profile guide](config/gmt_v1.1.1/README.md).
 
 ### VR Motion Viewer
 
