@@ -7,7 +7,6 @@ igris_c_inference_commands:
         params: {topic: cmd_vel}
       params:
         stale_after_ms: 200
-        on_stale: zero
         components:
           - {field: linear_x, scale: 1, min: -0.6, max: 0.6, deadband: 0.2}
           - {field: linear_y, scale: 1, min: -0.4, max: 0.4, deadband: 0.2}
