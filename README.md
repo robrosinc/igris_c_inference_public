@@ -45,6 +45,20 @@ Point `robot.cyclonedds_xml_path` to that XML and set `CYCLONEDDS_URI` for the
 teleop process. The standard robot deployment path is
 `/robros/configs/cyclonedds/cyclonedds.xml`.
 
+## VR motion viewer
+
+Run the read-only viewer from this repository. Match the DDS domain and
+namespace to the publisher. The example uses the bundled profile defaults.
+
+```bash
+pixi run --locked joint-viewer -- --dds-domain-id 0 --dds-namespace igris_c_IG00
+```
+
+Open `http://127.0.0.1:8765` to see the incoming pose and frame count. The
+viewer accepts both DDS reference formats. For teleop's loopback replay,
+pass `--dds-interface lo --dds-namespace igris_c_replay`. Use `--topic` to
+override the bare DDS topic.
+
 ## Before operating the robot
 
 Follow the deployment manual for the matching teleop version and robot-side
