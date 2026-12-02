@@ -10,26 +10,20 @@ upper-body pose through teleop.
 2. Match the robot DDS domain and namespace in `params.yaml`. The defaults
    are domain `0` and namespace `igris_c_IG00`. [Network settings](../README.md#network-settings)
 3. Use a release of `igris_c_teleop_public` that publishes v2 reference messages over DDS.
-   Match the DDS settings to the selected profile. **Include `--walk_stream_idle`
-   in the HWC teleop command.**
+   Match the DDS settings to the selected profile.
 
    ```bash
-   pixi run --locked teleop -- --target robot --dds_namespace igris_c_IG00 --dds_domain_id 0 --walk_stream_idle
+   pixi run --locked teleop -- --target robot --dds_namespace igris_c_IG00 --dds_domain_id 0
    ```
 
 4. Run the command below from the inference repository root. Use the robot
-   or teleop controls to enter `LOW_LEVEL_MODE`. The node waits for both
-   input streams and valid robot state before publishing `LowCmd`.
+   or teleop controls to enter `LOW_LEVEL_MODE`. The node waits for valid
+   robot state and a fresh upper-body reference before publishing `LowCmd`.
 
 ```bash
 pixi run --locked run --config config/hwc_v1.0.0/params.yaml
 ```
 
-> **Startup with centered thumbsticks.** With the default teleop settings,
-> centered sticks send no initial `cmd_vel`. HWC stays in `IDLE` and withholds
-> `LowCmd` while waiting for its first velocity sample. `--walk_stream_idle`
-> sends zero velocity as soon as the headset is Active, so HWC can start
-> with the sticks centered.
 
 ## Command interface
 
@@ -84,7 +78,8 @@ procedure if you change the setting.
 
 ## Input loss
 
-- Once HWC is running, 200 ms without `cmd_vel` triggers a normal stop.
+- After receiving `cmd_vel`, 200 ms without a new velocity sample triggers a
+  normal stop.
 - After 100 ms without a fresh upper-body reference, the node requests a
   normal stop and holds the last upper-body targets. Tracking resumes when
   fresh references arrive. Walking also requires a current velocity command.

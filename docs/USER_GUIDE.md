@@ -67,7 +67,9 @@ function, a supported source, and term-specific parameters. The generic
 The built-in terms are:
 
 - `velocity_command` reads SDK DDS `TwistStamped` with configurable component
-  order, scale, clipping, deadband, timeout, and stale behavior.
+  order, scale, clipping, and deadband. It uses zero velocity until the first
+  valid message and whenever no valid message has arrived within
+  `params.stale_after_ms`. [HWC input-loss behavior](HWC.md#input-loss)
 - `motion_reference` uses ONNX replay, a DDS stream, or the HWC kinematic
   source. It reads selected joint, body, anchor-velocity, orientation, and
   height fields. The default is one current frame. Optional `history_length`,
@@ -106,8 +108,6 @@ DDS motion-reference terms hold the latest history after
 the new pose, zeros reference velocities and relatches heading. Session changes
 also recover immediately; timely source timestamp gaps do not reset heading.
 ONNX sources retain `params.on_stale: reject` (default) or `hold_last`.
-Velocity commands also support `zero`. HWC accepts DDS velocity and upper-body
-commands. [HWC input-loss behavior](HWC.md#input-loss)
 
 ## `observation.yaml`
 
