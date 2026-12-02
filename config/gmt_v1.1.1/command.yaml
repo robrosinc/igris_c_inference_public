@@ -20,7 +20,7 @@ igris_c_inference_commands:
           topic: /gmr/teleop/retarget_frame  # ROS reference topic; absolute /name or relative to namespace.
           node_name: igris_c_motion_reference  # ROS node name; use distinct names for multiple sources.
           smoothing_time_constant_ms: 20.0  # 0: disabled; positive: source-frame smoothing time constant in ms.
-          domain_id: 0  # ROS domain ID; must match the reference publisher.
+          domain_id: 91  # ROS domain ID; must match the reference publisher.
           qos_depth: 1  # Positive queue depth; 1 favors the latest frame, larger buffers retain bursts.
           best_effort: true  # true: best effort; false: reliable (publisher QoS must be compatible).
           joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.
@@ -78,7 +78,7 @@ igris_c_inference_commands:
           topic: /gmr/teleop/retarget_frame  # ROS reference topic; absolute /name or relative to namespace.
           node_name: igris_c_motion_command_reference  # ROS node name; use distinct names for multiple sources.
           smoothing_time_constant_ms: 0.0  # 0: disabled; positive: source-frame smoothing time constant in ms.
-          domain_id: 0  # ROS domain ID; must match the reference publisher.
+          domain_id: 91  # ROS domain ID; must match the reference publisher.
           qos_depth: 1  # Positive queue depth; 1 favors the latest frame, larger buffers retain bursts.
           best_effort: true  # true: best effort; false: reliable (publisher QoS must be compatible).
           joint_names:  # Payload joint order; match incoming dof_pos/dof_vel arrays.

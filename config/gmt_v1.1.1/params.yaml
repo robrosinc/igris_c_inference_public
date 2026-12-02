@@ -1,7 +1,7 @@
 igris_c_inference:
   robot:
-    domain_id: 0
-    namespace: "igris_c_f90b76f7"
+    domain_id: 91
+    namespace: "igris_c_5e0974f3"
     cyclonedds_xml_path: ""
     state_topic: lowstate
     robot_state_topic: robotstate
