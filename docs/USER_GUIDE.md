@@ -1,14 +1,13 @@
 # Configuration reference
 
-Start from `config/example_policy` for velocity policies,
-`config/fsq_gmt_lpf` for multi-motion FSQ tracking, or
-`config/sonic_any2any_lpf` for the exported SONIC+LoRA tracker. Relative paths
-are resolved from the YAML file that contains them.
+Start from the bundled profile for your application. [GMT motion tracking](GMT.md) · [HWC walking teleop](HWC.md)
+
+Relative paths resolve from the YAML file that contains them.
 
 ## `params.yaml`
 
 - `robot`: DDS domain, robot namespace, CycloneDDS XML, and LowState/LowCmd
-  topics.
+  topics. The DDS motion source uses this domain and namespace too.
 - `loop.control_hz`: state filtering, action processing, and LowCmd rate.
 - `loop.state_timeout_ms`: maximum LowState age while `RUNNING`, default 100 ms.
 - `startup.enter_low_level_mode`: whether startup requests low-level joint
@@ -67,37 +66,36 @@ function, a supported source, and term-specific parameters. The generic
 
 The built-in terms are:
 
-- `velocity_command`: DDS `WalkTwist`, with configurable component order,
-  scaling, clipping, timeout, and stale behavior;
-- `motion_reference`: configurable joint, body, anchor-velocity, orientation,
-  and height fields from an ONNX or ROS source. It returns one current frame by
-  default. Optional `history_length`, `history_stride`, and `history_order`
-  parameters make the command select and pack a source-frame window;
-- `sonic_motion_reference`: recorded ONNX or ROS motion frames, alignment,
-  source-specific future/history selection, and SONIC's packed reference
-  vector.
+- `velocity_command` reads SDK DDS `TwistStamped` with configurable component
+  order, scale, clipping, and deadband. It uses zero velocity until the first
+  valid message and whenever no valid message has arrived within
+  `params.stale_after_ms`. [HWC input-loss behavior](HWC.md#input-loss)
+- `motion_reference` uses ONNX replay, a DDS stream, or the HWC kinematic
+  source. It reads selected joint, body, anchor-velocity, orientation, and
+  height fields. The default is one current frame. Optional `history_length`,
+  `history_stride`, and `history_order` control window selection and packing.
 
 For an ONNX motion source, `params.quaternion_order` may be `wxyz` or `xyzw`;
 it defaults to `wxyz` for backward compatibility. Set it to `xyzw` for motion
-files exported by the current Isaac Lab motion exporter. ROS motion payload
-quaternions use WXYZ and are not affected by this ONNX-only setting.
+files exported by the current Isaac Lab motion exporter. DDS motion payloads
+use WXYZ quaternions.
 
 ONNX motion-reference terms default to `params.heading_alignment: raw` and may
-select `initial` to latch a fixed robot-to-reference yaw offset. ROS terms align
-heading automatically at startup and recovery. Remove `heading_alignment`,
-`on_stale`, and `resume_on_fresh` from ROS command parameters.
-ROS windows use timestamp-based policy-rate resampling, not publisher sample
-counts. The bones profile uses five frames with stride five at 50 Hz (400 ms).
+select `initial` to latch a fixed robot-to-reference yaw offset. DDS terms align
+heading automatically at startup and recovery. Set `source.type: dds` and a
+bare `source.params.topic` for a live reference. The source uses the DDS domain
+and namespace in `params.yaml`. DDS windows resample by timestamp at the
+policy rate. The bones profile uses five frames with stride five at 50 Hz (400 ms).
 `source.params.smoothing_time_constant_ms` defaults to 0 (disabled).
 `params.current_joint_positions: {signal: direct_targets, names: [Joint_Wrist_Yaw_Left], frame: oldest}`
 exports direct targets from the same snapshot; `frame` may be `current` or `oldest`.
-See the [README](../README.md) for metadata compatibility and timing diagnostics.
+See the [motion reference message format](RETARGET_DDS.md) and [resampling details](GMT.md#timestamp-based-motion-resampling).
 
 History configured on an observation term stores values after each observation
 has been computed, so stored orientations use the robot pose from their own
 update times. History configured on `motion_reference` is component-major and
-computes every selected source-frame orientation using the current robot pose,
-matching `sonic_motion_reference`. Leave command history at its one-frame
+computes every selected source-frame orientation using the current robot pose.
+Leave command history at its one-frame
 default for observation-owned history, and do not apply observation history to
 an already-stacked command component.
 
@@ -105,12 +103,11 @@ Source types are validated by the selected command. A velocity command does
 not accept ONNX, for example, and exits at startup instead of silently using a
 different interpretation.
 
-ROS motion-reference terms always hold the latest history after
+DDS motion-reference terms hold the latest history after
 `stale_after_ms` (default 100) without unique input. Recovery pads history with
 the new pose, zeros reference velocities and relatches heading. Session changes
 also recover immediately; timely source timestamp gaps do not reset heading.
 ONNX sources retain `params.on_stale: reject` (default) or `hold_last`.
-Velocity commands also support `zero`.
 
 ## `observation.yaml`
 
@@ -130,7 +127,7 @@ This example selects `[t-4, t-2, t]`. `history_order` may be
 `lpf_cutoff_hz` defaults to -1 (disabled) and otherwise updates at
 `control_hz`. Histories advance at `policy_hz`. `update_at` defaults to
 `control`; set it to `policy` for a term generated during policy preparation,
-such as the SONIC motion-reference command.
+such as the `command` observation that reads a `motion_reference` signal.
 
 Available generic functions are:
 
@@ -212,13 +209,13 @@ LowState and RobotState, then enters `IDLE`. There is no first-state or
 command-source deadline. Once commands are ready, the node checks one inference
 and command before optionally requesting low-level mode. It enters `RUNNING`
 only after RobotState confirms that mode. Leaving low-level mode returns to
-`IDLE`; re-entry waits for a fresh state and new command data. A policy stop
+`IDLE`. Re-entry requires fresh state after the mode transition and new command data. A policy stop
 also returns to `IDLE` and requires the robot to leave and re-enter low-level
-mode before another run. A stale LowState enters `ERROR`; a fresh, valid
-LowState returns the node to `IDLE` after a periodic check. The robot must
-leave and re-enter low-level mode before another run. Other `ERROR` causes
-remain latched until the process is restarted.
-The inference node observes mode changes through RobotState.
+mode before another run. A stale LowState stops inference and publication. If
+the control loop detects the timeout, a fresh, valid LowState returns the node
+from `ERROR` to `IDLE`. The robot must leave and re-enter low-level mode before
+another run. An inference-worker timeout or another runtime error remains
+latched until process restart. The node observes mode changes through RobotState.
 
 A policy step prepares all commands, samples observation history, runs ONNX,
 and commits command advancement only after successful inference. During
@@ -240,10 +237,19 @@ reports recovery after successful processing resumes.
 
 ## First-run checklist
 
-- Disable IGRIS-C controller gravity compensation.
+- Match controller gravity compensation to the selected profile and arm mode.
 - Test the exact policy directory in simulation.
-- Match DDS domain, namespace, topics, and ROS domain where used.
+- Match the DDS domain, namespace, and topics across the participating processes.
 - Inspect ONNX input names/dimensions and action output size.
 - Confirm observation, action, and motion-source joint orders by name.
 - Confirm default poses, action scales, gains, frame axes, and policy rates.
 - Mechanically support the robot and keep the emergency stop available.
+
+## Extending the runtime
+
+- Register new observation, action, or command terms in the corresponding
+  registry under `src/modules/policy/mdp/`.
+- Add policy lifecycle behavior through the event or termination manager.
+- Define robot-specific serial frames in `robot.yaml`.
+- Validate joint names, transforms, observation history, and action dimensions
+  against the exported model.

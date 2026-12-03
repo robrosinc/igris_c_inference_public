@@ -1,0 +1,373 @@
+# Kinematic rig: metres, radians, and WXYZ body orientations.
+format: kinematic_tree_v1
+default_pose: [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0]
+# Sole centers and support bounds from the source igris_c foot_box collision geometry.
+frames:
+  - name: left_sole
+    body: Link_Ankle_Roll_Left
+    position: [0.048, 0, -0.08]
+    orientation: [1, 0, 0, 0]
+    half_extent: [0.1, 0.035]
+  - name: right_sole
+    body: Link_Ankle_Roll_Right
+    position: [0.048, 0, -0.08]
+    orientation: [1, 0, 0, 0]
+    half_extent: [0.1, 0.035]
+bodies:
+  - name: base_link
+    parent: world
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: floating_base
+        type: floating
+  - name: Link_Waist_Yaw
+    parent: base_link
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Waist_Yaw
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Waist_Roll
+    parent: Link_Waist_Yaw
+    position: [0.05, 0, -0.026]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Waist_Roll
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-0.453785606, 0.453785606]
+  - name: Link_Waist_Pitch
+    parent: Link_Waist_Roll
+    position: [0, 0, -0.04]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Waist_Pitch
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-0.8, 0.25]
+  - name: Link_Hip_Pitch_Left
+    parent: Link_Waist_Pitch
+    position: [-0.0115, 0.0897, -0.14]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Hip_Pitch_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-2.042035225, 0.523598776]
+  - name: Link_Hip_Roll_Left
+    parent: Link_Hip_Pitch_Left
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Hip_Roll_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-0.331612558, 2.35619449]
+  - name: Link_Hip_Yaw_Left
+    parent: Link_Hip_Roll_Left
+    position: [0.002, 0, -0.076]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Hip_Yaw_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Knee_Pitch_Left
+    parent: Link_Hip_Yaw_Left
+    position: [-0.055, 0, -0.263]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Knee_Pitch_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [0, 2.28638132]
+  - name: Link_Ankle_Pitch_Left
+    parent: Link_Knee_Pitch_Left
+    position: [0.005, 0, -0.34]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Ankle_Pitch_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-0.698131701, 0.698131701]
+  - name: Link_Ankle_Roll_Left
+    parent: Link_Ankle_Pitch_Left
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Ankle_Roll_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-0.35, 0.35]
+  - name: Link_Hip_Pitch_Right
+    parent: Link_Waist_Pitch
+    position: [-0.0115, -0.0897, -0.14]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Hip_Pitch_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-2.059488517, 0.523598776]
+  - name: Link_Hip_Roll_Right
+    parent: Link_Hip_Pitch_Right
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Hip_Roll_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-2.35619449, 0.331612558]
+  - name: Link_Hip_Yaw_Right
+    parent: Link_Hip_Roll_Right
+    position: [0.002, 0, -0.076]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Hip_Yaw_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Knee_Pitch_Right
+    parent: Link_Hip_Yaw_Right
+    position: [-0.055, 0, -0.263]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Knee_Pitch_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [0, 2.28638132]
+  - name: Link_Ankle_Pitch_Right
+    parent: Link_Knee_Pitch_Right
+    position: [0.005, 0, -0.34]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Ankle_Pitch_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-0.698131701, 0.698131701]
+  - name: Link_Ankle_Roll_Right
+    parent: Link_Ankle_Pitch_Right
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Ankle_Roll_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-0.35, 0.35]
+  - name: Link_Shoulder_Pitch_Left
+    parent: base_link
+    position: [0, 0.171, 0.266]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Shoulder_Pitch_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-3.141592654, 1.047197551]
+  - name: Link_Shoulder_Roll_Left
+    parent: Link_Shoulder_Pitch_Left
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Shoulder_Roll_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-0.174532925, 3.141592654]
+  - name: Link_Shoulder_Yaw_Left
+    parent: Link_Shoulder_Roll_Left
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Shoulder_Yaw_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Elbow_Pitch_Left
+    parent: Link_Shoulder_Yaw_Left
+    position: [0.01, 0, -0.197]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Elbow_Pitch_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-2.094395102, 0]
+  - name: Link_Wrist_Yaw_Left
+    parent: Link_Elbow_Pitch_Left
+    position: [-0.01, 0, -0.05]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Wrist_Yaw_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Wrist_Roll_Left
+    parent: Link_Wrist_Yaw_Left
+    position: [0, -0.005, -0.2395]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Wrist_Roll_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-0.872664626, 1.221730476]
+  - name: Link_Wrist_Pitch_Left
+    parent: Link_Wrist_Roll_Left
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Wrist_Pitch_Left
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-0.698131701, 0.698131701]
+  - name: Left_Hand
+    parent: Link_Wrist_Pitch_Left
+    position: [0, 0.0109, -0.024]
+    orientation: [0, 1, 0, 0]
+  - name: Link_Shoulder_Pitch_Right
+    parent: base_link
+    position: [0, -0.171, 0.266]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Shoulder_Pitch_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-3.141592654, 1.047197551]
+  - name: Link_Shoulder_Roll_Right
+    parent: Link_Shoulder_Pitch_Right
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Shoulder_Roll_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-3.141592654, 0.174532925]
+  - name: Link_Shoulder_Yaw_Right
+    parent: Link_Shoulder_Roll_Right
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Shoulder_Yaw_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Elbow_Pitch_Right
+    parent: Link_Shoulder_Yaw_Right
+    position: [0.01, 0, -0.197]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Elbow_Pitch_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-2.094395102, 0]
+  - name: Link_Wrist_Yaw_Right
+    parent: Link_Elbow_Pitch_Right
+    position: [-0.01, 0, -0.05]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Wrist_Yaw_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.570796327, 1.570796327]
+  - name: Link_Wrist_Roll_Right
+    parent: Link_Wrist_Yaw_Right
+    position: [0, 0.005, -0.2395]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Wrist_Roll_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [1, 0, 0]
+        reference: 0
+        range: [-1.221730476, 0.872664626]
+  - name: Link_Wrist_Pitch_Right
+    parent: Link_Wrist_Roll_Right
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Wrist_Pitch_Right
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-0.698131701, 0.698131701]
+  - name: Right_Hand
+    parent: Link_Wrist_Pitch_Right
+    position: [0, -0.0109, -0.024]
+    orientation: [0, 1, 0, 0]
+  - name: Link_Neck_Yaw
+    parent: base_link
+    position: [0, 0, 0.357]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Neck_Yaw
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 0, 1]
+        reference: 0
+        range: [-1.221730476, 1.221730476]
+  - name: Link_Neck_Pitch
+    parent: Link_Neck_Yaw
+    position: [0, 0, 0]
+    orientation: [1, 0, 0, 0]
+    joints:
+      - name: Joint_Neck_Pitch
+        type: hinge
+        position: [0, 0, 0]
+        axis: [0, 1, 0]
+        reference: 0
+        range: [-0.523598776, 0.523598776]

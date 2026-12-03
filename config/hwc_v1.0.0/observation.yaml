@@ -1,0 +1,40 @@
+igris_c_inference_observations:
+  obs_joints: [LSP, RSP, WY, LSR, RSR, WR, LSY, RSY, WP, LEP, REP, LHP, RHP, LHR, RHR, LHY, RHY, LKP, RKP, LAP, RAP, LAR, RAR]
+  groups:
+    - name: proprioception
+      terms:
+        - function: base_ang_vel
+          history_length: 10
+          update_at: policy
+        - function: projected_gravity
+          history_length: 10
+          update_at: policy
+        - function: joint_pos_rel
+          history_length: 10
+          update_at: policy
+        - function: joint_vel
+          history_length: 10
+          update_at: policy
+        - function: last_actions
+          params:
+            name: joint_position
+          history_length: 10
+          update_at: policy
+    - name: motion_reference
+      terms:
+        - function: command
+          params:
+            name: motion
+          update_at: policy
+  joint_position_reference: [
+    0.13, 0.13, 0.0,  # LSP, RSP, WY
+    0.13, -0.13, 0.0,  # LSR, RSR, WR
+    0.0, 0.0, 0.0,  # LSY, RSY, WP
+    -0.3, -0.3,  # LEP, REP
+    -0.2, -0.2,  # LHP, RHP
+    0.0, 0.0,  # LHR, RHR
+    0.0, 0.0,  # LHY, RHY
+    0.3, 0.3,  # LKP, RKP
+    -0.1, -0.1,  # LAP, RAP
+    0.0, 0.0  # LAR, RAR
+  ]

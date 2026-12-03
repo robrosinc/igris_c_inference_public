@@ -1,0 +1,52 @@
+# Model and robot mappings.
+model: rig.yaml
+rig:  # Match the generator's body roles to names in the robot model.
+  pelvis_body: Link_Waist_Pitch  # Pelvis body above both leg chains; its pose is adjusted by IK.
+  contacts:  # Named model frames representing the bottom centers of the feet.
+    left_foot: left_sole  # Model frame used for left-foot placement and orientation.
+    right_foot: right_sole  # Model frame used for right-foot placement and orientation.
+  knees: [Joint_Knee_Pitch_Left, Joint_Knee_Pitch_Right]  # Knee joints, ordered left then right.
+
+trajectory:  # Shape and timing of the planned foot and pelvis motion.
+  pelvis_height: 0.9  # Initial pelvis height guess above ground (m); IK can adjust it within its bounds.
+  step_time: 0.5  # Normal time between successive foot landings (s); a left/right cycle takes twice this.
+  double_support: 0.01  # Planned two-foot contact time before each normal swing (s); reduces swing time.
+  start_transfer: 0.01  # Two-foot preparation time before the first swing after starting (s).
+  foot_width: 0.25  # Foot-center spacing when starting/stopping (m); match planner.foot_width.
+  # Default peak sole-center lift (m), including lift from foot tilt; tilting can exceed a small setting.
+  swing_height: 0.10
+  swing_pitch: 0.15  # Mid-swing foot pitch (rad): positive lowers the toes; zero keeps the sole level.
+  # Fraction of swing at peak planned XY/yaw movement rate (0.1-0.5); 0.35 means 35% through swing.
+  # Earlier peaks leave longer to settle before landing, but require a higher peak movement speed.
+  planar_peak_phase: 0.35
+  toe_off_pitch: 0.35  # Full forward-walking toe-off angle (rad): lifts the heel while toes stay down.
+  heel_strike_pitch: 0.18  # Full forward-walking landing angle (rad): raises the toes for heel-first contact.
+  foot_roll_speed: 0.15  # Forward speed for full heel/toe rocking (m/s); slower commands use smaller angles.
+  backward_roll_scale: 0.2  # Backward walking uses this fraction of forward rocking, with reversed pitch.
+  heel_lift_start: 0.65  # Start raising the supporting foot's heel at this fraction of the step (65%).
+  heel_settle_fraction: 0.3  # Use the first 30% of a step to flatten the newly landed foot from heel strike.
+
+kinematic:  # Inverse kinematics (IK): find leg angles and pelvis adjustments that realize the foot poses.
+  stance_knee: 0.4  # Preferred supporting-knee bend (rad); larger means a more bent knee.
+  knee_weight: 0.08  # Strength of the knee-bend preference; larger keeps the knee closer to stance_knee.
+  min_pelvis_height: 0.82  # Lowest pelvis height (m).
+  max_pelvis_height: 0.96  # Highest pelvis height allowed by IK (m).
+  # Allowed offset from the planned pelvis path (m per horizontal axis), not a per-frame movement limit.
+  pelvis_xy_adjustment: 0.06
+  pelvis_position_weight: 0.02  # Strength of the preference to keep the pelvis on its planned XY path.
+  knee_transition: 0.25  # Fraction at each end of a step used to release/reapply the swing knee preference.
+  joint_regularization: 0.05  # Penalty on leg-angle changes from the previous frame; larger prefers smaller changes.
+  lateral_pelvis_scale: 0.7  # Keep this fraction of IK's sideways pelvis correction (0-1); 0.7 keeps 70%.
+  max_iterations: 40  # Iteration cap per IK pass; one frame can require up to three passes.
+  # Maximum distance between the requested and solved sole-frame positions (m): 0.01 = 10 mm.
+  # Checked separately for each foot using 3D distance, not a separate limit on each X/Y/Z axis.
+  position_tolerance_m: 0.01
+  # Maximum angle between the requested and solved sole orientations (rad): 0.1 is about 5.7 degrees.
+  # This is the total 3D rotation difference, not a separate limit on each roll/pitch/yaw angle.
+  orientation_tolerance_rad: 0.1
+  # Both feet must satisfy both tolerances. Larger values accept less accurate foot poses;
+  # smaller values reject more results. Rejection holds the last reference; these settings do not add recovery.
+  # These are final acceptance limits, not IK optimization weights or joint-angle limits.
+  joint_limits:  # Extra reference angle bounds [min, max] in rad; intersected with model and robot limits.
+    Joint_Knee_Pitch_Left: [0.23, 1.98]  # Left knee: minimum and maximum allowed bend.
+    Joint_Knee_Pitch_Right: [0.23, 1.98]  # Right knee: minimum and maximum allowed bend.

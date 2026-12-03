@@ -5,9 +5,9 @@ project_root="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 sdk_source="${project_root}/thirdparty/igris_c_sdk"
 sdk_prefix="${sdk_source}/cyclonedds"
 sdk_tag="$(<"${project_root}/sdk-version.txt")"
-inference_cache="${project_root}/build/igris_c_inference_public/CMakeCache.txt"
-inference_build_graph="${project_root}/build/igris_c_inference_public/build.ninja"
-node="${project_root}/install/igris_c_inference_public/lib/igris_c_inference_public/igris_c_inference_node"
+inference_cache="${project_root}/build/native/CMakeCache.txt"
+inference_build_graph="${project_root}/build/native/build.ninja"
+node="${project_root}/install/bin/igris_c_inference_node"
 
 : "${CONDA_PREFIX:?Run this script with 'pixi run --locked verify'.}"
 
@@ -34,7 +34,7 @@ for static_archive in \
   fi
 done
 
-if [[ -e "${project_root}/install/igris_c_inference_public/lib/libigris_c_inference_core.a" ]]; then
+if [[ -e "${project_root}/install/lib/libigris_c_inference_core.a" ]]; then
   echo "The internal inference library must not be installed." >&2
   exit 1
 fi
@@ -85,7 +85,12 @@ if grep -Eq 'lib(igris_c_sdk|ddsc|ddscxx)\.so' <<<"${dynamic_dependencies}"; the
   exit 1
 fi
 
-for library in libonnxruntime librclcpp libyaml-cpp libssl libcrypto; do
+if grep -Eq 'lib(rclcpp|rcl|rcutils|rmw[^ ]*|rosidl[^ ]*)\.so' <<<"${dynamic_dependencies}"; then
+  echo "A ROS library is linked into the DDS-only node." >&2
+  exit 1
+fi
+
+for library in libonnxruntime libyaml-cpp librbdl libqpOASES libssl libcrypto; do
   matching_lines="$(grep "${library}" <<<"${dynamic_dependencies}" || true)"
   if [[ -z "${matching_lines}" ]]; then
     echo "Expected dynamic dependency was not found: ${library}" >&2
@@ -99,5 +104,5 @@ for library in libonnxruntime librclcpp libyaml-cpp libssl libcrypto; do
 done
 
 echo "Validated dynamic dependencies:"
-grep -E 'lib(onnxruntime|rclcpp|yaml-cpp|ssl|crypto)\.so' <<<"${dynamic_dependencies}"
+grep -E 'lib(onnxruntime|yaml-cpp|rbdl|qpOASES|ssl|crypto)\.so' <<<"${dynamic_dependencies}"
 echo "Offline build validation passed. The robot-control node was not started."

@@ -6,8 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
@@ -53,18 +53,6 @@ public:
       throw std::runtime_error(where +
                                ".params.stale_after_ms must be positive");
     stale_after_ = std::chrono::milliseconds(stale_ms);
-    const std::string stale =
-        Required<std::string>(params, "on_stale", where + ".params");
-    if (stale == "reject")
-      stale_behavior_ = StaleBehavior::Reject;
-    else if (stale == "zero")
-      stale_behavior_ = StaleBehavior::Zero;
-    else if (stale == "hold_last")
-      stale_behavior_ = StaleBehavior::HoldLast;
-    else
-      throw std::runtime_error(where +
-                               ".params.on_stale must be reject, zero, or "
-                               "hold_last");
 
     const YAML::Node components = params["components"];
     if (!components || !components.IsSequence() || components.size() == 0)
@@ -90,12 +78,13 @@ public:
       if (!seen.emplace(axis.field).second)
         throw std::runtime_error(where + ": duplicate TwistStamped field '" +
                                  axis.field + "'");
-      if (!std::isfinite(axis.scale) || !std::isfinite(axis.minimum) ||
+      axis.deadband = node["deadband"] ? node["deadband"].as<double>() : 0.0;
+      if (!std::isfinite(axis.deadband) || axis.deadband < 0.0 ||
+          !std::isfinite(axis.scale) || !std::isfinite(axis.minimum) ||
           !std::isfinite(axis.maximum) || axis.minimum >= axis.maximum)
         throw std::runtime_error(where + ": invalid component scale or limits");
       axes_.push_back(std::move(axis));
     }
-    latest_ = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(axes_.size()));
   }
 
   bool start() override {
@@ -110,29 +99,14 @@ public:
 
   void reset() override {
     std::lock_guard<std::mutex> lock(mutex_);
-    latest_.setZero();
-    received_at_ = Clock::time_point{};
-    has_sample_ = false;
-  }
-
-  bool waitUntilReady(std::chrono::milliseconds timeout) override {
-    std::unique_lock<std::mutex> lock(mutex_);
-    return sample_cv_.wait_for(lock, timeout, [this] { return has_sample_; });
+    received_at_.reset();
   }
 
   SignalMap prepare(const StepContext &step, const PrepareContext &) override {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!has_sample_)
-      throw std::runtime_error("command '" + name() + "' has no DDS sample");
-    const bool stale = step.now - received_at_ > stale_after_;
-    if (stale && stale_behavior_ == StaleBehavior::Reject)
-      throw std::runtime_error("command '" + name() + "' is stale");
-    Eigen::VectorXd value;
-    if (stale && stale_behavior_ == StaleBehavior::Zero)
-      value = Eigen::VectorXd::Zero(latest_.size());
-    else
-      value = latest_;
-    return {{name(), PolicySignal{std::move(value), {}}}};
+    if (!received_at_ || step.now - *received_at_ > stale_after_)
+      return resetSignals();
+    return {{name(), PolicySignal{latest_, {}}}};
   }
 
   SignalMap resetSignals() const override {
@@ -150,25 +124,23 @@ public:
     Eigen::VectorXd values(static_cast<Eigen::Index>(axes_.size()));
     for (std::size_t i = 0; i < axes_.size(); ++i) {
       const Axis &axis = axes_[i];
+      const double scaled = readField(message, axis.field) * axis.scale;
+      if (!std::isfinite(scaled))
+        return;
+      const double value = std::clamp(scaled, axis.minimum, axis.maximum);
       values(static_cast<Eigen::Index>(i)) =
-          std::clamp(readField(message, axis.field) * axis.scale, axis.minimum,
-                     axis.maximum);
+          std::abs(value) < axis.deadband ? 0.0 : value;
     }
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      latest_ = std::move(values);
-      received_at_ = received_at;
-      has_sample_ = true;
-    }
-    sample_cv_.notify_all();
+    std::lock_guard<std::mutex> lock(mutex_);
+    latest_ = std::move(values);
+    received_at_ = received_at;
   }
 
 private:
-  enum class StaleBehavior { Reject, Zero, HoldLast };
-
   struct Axis {
     std::string field;
     double scale = 1.0;
+    double deadband = 0.0;
     double minimum = 0.0;
     double maximum = 0.0;
   };
@@ -193,14 +165,11 @@ private:
 
   std::string topic_;
   std::chrono::milliseconds stale_after_{200};
-  StaleBehavior stale_behavior_ = StaleBehavior::Reject;
   std::vector<Axis> axes_;
 
   std::mutex mutex_;
-  std::condition_variable sample_cv_;
   Eigen::VectorXd latest_;
-  Clock::time_point received_at_{};
-  bool has_sample_ = false;
+  std::optional<Clock::time_point> received_at_;
   std::unique_ptr<
       igris_c_sdk::Subscriber<geometry_msgs::msg::dds_::TwistStamped_>>
       subscriber_;

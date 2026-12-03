@@ -1,0 +1,8 @@
+# Sole dimensions are supplied by the generator adapter from named model contact frames.
+planner:
+  foot_width: 0.25
+  min_foot_width: 0.18
+  max_foot_width: 0.6
+  max_step_length: 0.6
+  max_velocity: [0.6, 0.4, 1.5]
+  max_foot_torso_yaw: 1.0

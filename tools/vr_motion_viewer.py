@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Standalone browser 3D view of VR retargeted keybody positions."""
 
 from __future__ import annotations
@@ -6,13 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
-
 
 IGRIS_C_EDGES = (
     ("Link_Waist_Yaw", "Link_Waist_Roll"),
@@ -280,26 +277,63 @@ HTML = r"""<!doctype html>
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--topic", default="/gmr/teleop/retarget_frame")
-    parser.add_argument("--ros_domain_id", "--ros-domain-id", type=int, default=None)
+    parser.add_argument("--topic", default="teleop/retarget_frame")
+    parser.add_argument("--dds-domain-id", type=int, default=0)
+    parser.add_argument("--dds-namespace", default="igris_c_IG00")
+    parser.add_argument("--dds-topic-naming", choices=("native", "ros_compatible"), default="native")
+    parser.add_argument("--dds-interface", default="")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--update_hz", "--update-hz", type=float, default=20.0)
     return parser.parse_args()
 
 
-def parse_payload(raw: str) -> dict[str, Any] | None:
-    try:
-        value = json.loads(raw)
-    except (ValueError, TypeError):
-        return None
-    return value if isinstance(value, dict) else None
+def decode_pose(frame_id: str, axes: list[float], buttons: list[int]) -> dict[str, Any]:
+    """Read the fields used by the viewer from the retarget DDS message."""
+    tag, separator, header = frame_id.partition(":")
+    if not separator or len(frame_id.encode("utf-8")) > 16_384:
+        raise ValueError("Invalid reference header")
+    if tag == "igris_c.retarget_frame.v1":
+        metadata = {"link_body_list": header.split(",")}
+    elif tag == "igris_c.retarget_frame.v2":
+        metadata = json.loads(header)
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid reference metadata")
+    else:
+        raise ValueError("Unknown reference format")
 
+    body_names = metadata.get("link_body_list")
+    if not isinstance(body_names, list) or not 0 < len(body_names) <= 256 or any(
+        not isinstance(name, str) or not name for name in body_names
+    ) or len(set(body_names)) != len(body_names):
+        raise ValueError("Invalid reference body names")
+    body_count = len(body_names)
+    if (
+        len(buttons) != 4 or buttons[0] not in (0, 1)
+        or buttons[2] != body_count or not 0 <= buttons[3] <= 0b1111
+    ):
+        raise ValueError("Invalid reference flags or body count")
+    flags = buttons[3]
+    position_flags = 0b0011
+    if (flags & position_flags) != position_flags:
+        raise ValueError("Viewer needs keybody and root positions")
 
-def first_frame(value: Any) -> Any:
-    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], list):
-        return value[0]
-    return value
+    # The axes layout is documented in docs/RETARGET_DDS.md.
+    quaternion_offset = 1 + 2 * 31  # FPS, joint positions, and joint velocities.
+    positions_offset = quaternion_offset + 4 + 4 * body_count
+    root_offset = positions_offset + 3 * body_count
+    expected_size = root_offset + 3  # Root position.
+    expected_size += 3 * (flags >> 2).bit_count()  # Optional root velocities.
+    if len(axes) != expected_size:
+        raise ValueError("Invalid reference axes length")
+
+    return {
+        "link_body_list": body_names,
+        "record_meta": metadata.get("record_meta"),
+        "root_rot": axes[quaternion_offset:quaternion_offset + 4],
+        "root_pos": axes[root_offset:root_offset + 3],
+        "keybody_pos_local": [axes[index:index + 3] for index in range(positions_offset, root_offset, 3)],
+    }
 
 
 def vector(value: Any, size: int, field: str) -> list[float]:
@@ -324,15 +358,15 @@ def payload_points(payload: dict[str, Any]) -> tuple[list[list[float]], list[str
     names = payload.get("link_body_list")
     if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
         raise ValueError("link_body_list must be a list of names")
-    positions = first_frame(payload.get("keybody_pos_local"))
+    positions = payload.get("keybody_pos_local")
     if not isinstance(positions, list) or len(positions) != len(names):
         raise ValueError("keybody_pos_local does not match link_body_list")
     local = [vector(point, 3, "keybody_pos_local") for point in positions]
     if "base_link" not in names:
         names = ["base_link", *names]
         local = [[0.0, 0.0, 0.0], *local]
-    root_pos = vector(first_frame(payload.get("root_pos")), 3, "root_pos")
-    q = vector(first_frame(payload.get("root_rot")), 4, "root_rot")
+    root_pos = vector(payload.get("root_pos"), 3, "root_pos")
+    q = vector(payload.get("root_rot"), 4, "root_rot")
     norm = math.sqrt(sum(item * item for item in q))
     if norm < 1e-8:
         raise ValueError("root_rot has zero norm")
@@ -451,54 +485,58 @@ def main() -> None:
     args = parse_args()
     if not math.isfinite(args.update_hz) or args.update_hz <= 0:
         raise SystemExit("--update-hz must be positive")
+    if args.dds_domain_id < 0 or not args.dds_namespace.strip():
+        raise SystemExit("Provide a nonnegative DDS domain and a namespace")
     host = args.host or "127.0.0.1"
-    if args.ros_domain_id is not None:
-        os.environ["ROS_DOMAIN_ID"] = str(args.ros_domain_id)
-
-    import rclpy
-    from rclpy.node import Node
-    from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-    from std_msgs.msg import String
-
     latest = LatestFrame()
 
-    class RetargetFrameSubscriber(Node):
-        def __init__(self):
-            super().__init__("igris_c_vr_motion_viewer")
-            qos = QoSProfile(
-                history=HistoryPolicy.KEEP_LAST,
-                depth=1,
-                reliability=ReliabilityPolicy.BEST_EFFORT,
-            )
-            self.create_subscription(String, args.topic, self._callback, qos)
-            self.get_logger().info(
-                f"Subscribing to {args.topic} (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', 'default')})"
-            )
+    import igris_c_sdk as sdk
 
-        def _callback(self, msg: String) -> None:
-            payload = parse_payload(msg.data)
-            if payload is None:
-                self.get_logger().warning("Failed to parse retarget_frame payload")
-                return
-            latest.set(payload)
+    interface = args.dds_interface.strip()
+    if any(char in '\"<>&' or char.isspace() for char in interface):
+        raise SystemExit("Invalid DDS network interface")
+    config = ""
+    if interface:
+        routing = "<DontRoute>true</DontRoute>" if interface == "lo" else ""
+        config = (
+            '<CycloneDDS><Domain><General><Interfaces>'
+            f'<NetworkInterface name="{interface}" autodetermine="false"/>'
+            f'</Interfaces>{routing}</General></Domain></CycloneDDS>'
+        )
+    factory = sdk.ChannelFactory.Instance()
+    factory.Init(args.dds_domain_id, args.dds_namespace, config, sdk.parse_topic_naming(args.dds_topic_naming))
+    if not factory.IsInitialized():
+        raise SystemExit("Failed to initialize the SDK DDS channel")
 
-    rclpy.init()
-    node = RetargetFrameSubscriber()
-    server = ThreadingHTTPServer((host, args.port), make_handler(latest, args.update_hz))
-    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    server_thread.start()
-    print(f"VR Motion Viewer: http://{host}:{args.port}", flush=True)
+    def receive(sample) -> None:
+        axes = sample.axes()
+        if not axes:  # Active state edge without a pose.
+            return
+        try:
+            frame = decode_pose(sample.header().frame_id(), axes, sample.buttons())
+        except (TypeError, ValueError) as error:
+            with latest.lock:
+                latest.invalid_frames += 1
+                latest.last_error = str(error)
+            return
+        latest.set(frame)
 
+    qos = sdk.QosProfile.SensorData()
+    qos.depth = 1
+    reader = sdk.JoySubscriber(args.topic, qos)
+    topic = factory.resolve(args.topic)
     try:
-        rclpy.spin(node)
+        if not reader.init(receive):
+            raise SystemExit(f"Could not subscribe to {topic}")
+        with ThreadingHTTPServer((host, args.port), make_handler(latest, args.update_hz)) as server:
+            print(f"Subscribing to {topic} (DDS domain {args.dds_domain_id})", flush=True)
+            print(f"VR Motion Viewer: http://{host}:{server.server_port}", flush=True)
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        server.shutdown()
-        server.server_close()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        reader.stop()
+        factory.Release()
 
 
 if __name__ == "__main__":
