@@ -1,6 +1,6 @@
-#include "igris_c_inference/modules/policy/mdp/actions/JointActionTerm.h"
+#include "modules/policy/mdp/actions/JointActionTerm.h"
 
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <memory>
 #include <utility>

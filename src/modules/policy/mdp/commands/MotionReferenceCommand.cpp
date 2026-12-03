@@ -1,8 +1,8 @@
-#include "igris_c_inference/modules/policy/mdp/commands/CommandTerm.h"
+#include "modules/policy/mdp/commands/CommandTerm.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceSource.h"
-#include "igris_c_inference/utils/reference_heading_alignment.hpp"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/mdp/commands/utils/MotionReferenceSource.h"
+#include "utils/reference_heading_alignment.hpp"
 
 #include <algorithm>
 #include <chrono>

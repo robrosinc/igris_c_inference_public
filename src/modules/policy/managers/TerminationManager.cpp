@@ -1,8 +1,8 @@
-#include "igris_c_inference/modules/policy/managers/TerminationManager.h"
+#include "modules/policy/managers/TerminationManager.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/mdp/terminations/TerminationTerm.h"
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/mdp/terminations/TerminationTerm.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <yaml-cpp/yaml.h>
 

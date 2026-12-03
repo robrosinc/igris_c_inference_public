@@ -12,6 +12,7 @@ endif()
 find_package(Eigen3 REQUIRED)
 find_package(Threads REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(tinyxml2 REQUIRED CONFIG)
 
 set(PUBLIC_IGRIS_C_SDK_PREFIX
     "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/igris_c_sdk/cyclonedds"
@@ -71,12 +72,15 @@ add_library(
   igris_c_inference_core
   src/core/config.cpp
   src/io/robot_io.cpp
-  src/modules/kinematic/ContactPoseSolver.cpp
-  src/modules/kinematic/FootTrajectory.cpp
-  src/modules/kinematic/KinematicMotionSource.cpp
-  src/modules/kinematic/RobotModel.cpp
-  src/modules/kinematic/VelocityFootstepPlanner.cpp
-  src/modules/kinematic/WalkingGenerator.cpp
+  src/modules/motion_generator/kinematic/KinematicGenerator.cpp
+  src/modules/motion_generator/kinematic/KinematicMotionSource.cpp
+  src/modules/motion_generator/kinematic/StandingPattern.cpp
+  src/modules/motion_generator/kinematic/WalkingPattern.cpp
+  src/modules/motion_generator/kinematic/utils/LegIK.cpp
+  src/modules/motion_generator/kinematic/utils/RobotModel.cpp
+  src/modules/motion_generator/kinematic/utils/WaistIK.cpp
+  src/modules/motion_generator/kinematic/walking/FootTrajectory.cpp
+  src/modules/motion_generator/kinematic/walking/FootstepPlanner.cpp
   src/modules/policy/RlEnvModule.cpp
   src/modules/policy/managers/ActionManager.cpp
   src/modules/policy/managers/CommandManager.cpp
@@ -115,7 +119,7 @@ target_link_libraries(
   igris_c_inference_core
   PUBLIC Eigen3::Eigen igris_c_sdk::igris_c_sdk Threads::Threads
          yaml-cpp::yaml-cpp onnxruntime::onnxruntime
-  PRIVATE "${RBDL_LIBRARY}" "${qpOASES_LIBRARY}")
+  PRIVATE "${RBDL_LIBRARY}" "${qpOASES_LIBRARY}" tinyxml2::tinyxml2)
 
 add_executable(igris_c_inference_node src/main.cpp)
 target_link_libraries(igris_c_inference_node PRIVATE igris_c_inference_core)
@@ -123,6 +127,8 @@ target_link_libraries(igris_c_inference_node PRIVATE igris_c_inference_core)
 set_target_properties(igris_c_inference_node
                       PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
 install(TARGETS igris_c_inference_node RUNTIME DESTINATION bin)
+install(FILES assets/igris_c/igris_c_v2.xml
+        DESTINATION share/${PROJECT_NAME}/assets/igris_c)
 install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 install(DIRECTORY docs/ DESTINATION share/${PROJECT_NAME}/docs)
 install(FILES README.md DESTINATION share/${PROJECT_NAME})

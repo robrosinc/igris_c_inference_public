@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/mdp/terminations/TerminationTerm.h"
+#include "modules/policy/mdp/terminations/TerminationTerm.h"
 
 namespace igris_c_inference::policy::termination {
 

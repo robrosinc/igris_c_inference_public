@@ -16,6 +16,7 @@ clang-format = ">=21.1.6,<22"
 cmake-format = ">=0.6.13,<0.7"
 eigen = ">=3.4,<4"
 yaml-cpp = ">=0.8.0,<1"
+tinyxml2 = "11.*"
 openssl = ">=3,<4"
 onnxruntime-cpp = ">=1.26.0,<2"
 sysroot_linux-64 = "==2.39"
@@ -34,6 +35,7 @@ python = "3.12.*"
 igris_c_sdk = { url = "https://github.com/robrosinc/igris_c_sdk_public/raw/v2.1.1/dist/igris_c_sdk-2.1.1-py3-none-any.whl" }
 
 [feature.viewer.tasks]
+hwc-viewer = { cmd = "python -Es tools/hwc_reference_viewer.py", description = "View the live fused HWC policy reference" }
 joint-viewer = { cmd = "python -I tools/vr_motion_viewer.py", description = "Read-only DDS motion viewer" }
 
 [environments]

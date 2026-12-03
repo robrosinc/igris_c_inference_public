@@ -1,6 +1,6 @@
-#include "igris_c_inference/modules/policy/runtime/PolicyRuntime.h"
+#include "modules/policy/runtime/PolicyRuntime.h"
 
-#include "igris_c_inference/modules/policy/utils/OnnxSessionConfig.h"
+#include "modules/policy/utils/OnnxSessionConfig.h"
 #include "onnxruntime_cxx_api.h"
 
 #include <algorithm>

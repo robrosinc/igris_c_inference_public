@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/mdp/events/EventTerm.h"
+#include "modules/policy/mdp/events/EventTerm.h"
 
 namespace igris_c_inference::policy::event {
 

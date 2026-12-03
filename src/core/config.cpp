@@ -1,4 +1,4 @@
-#include "igris_c_inference/core/config.hpp"
+#include "core/config.hpp"
 
 #include <yaml-cpp/yaml.h>
 

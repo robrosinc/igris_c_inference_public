@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/mdp/observations/ObservationTerm.h"
+#include "modules/policy/mdp/observations/ObservationTerm.h"
 
 #include <stdexcept>
 #include <utility>

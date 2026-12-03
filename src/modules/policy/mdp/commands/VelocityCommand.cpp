@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/mdp/commands/CommandTerm.h"
+#include "modules/policy/mdp/commands/CommandTerm.h"
 
 #include "igris_c_sdk/igris_c_msgs.hpp"
 #include "igris_c_sdk/qos.hpp"
@@ -104,8 +104,11 @@ public:
 
   SignalMap prepare(const StepContext &step, const PrepareContext &) override {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!received_at_ || step.now - *received_at_ > stale_after_)
+    if (!received_at_)
       return resetSignals();
+    if (step.now - *received_at_ > stale_after_ && !latest_.isZero(0.))
+      return {{name(),
+               PolicySignal{Eigen::VectorXd::Zero(latest_.size()), {}, true}}};
     return {{name(), PolicySignal{latest_, {}}}};
   }
 

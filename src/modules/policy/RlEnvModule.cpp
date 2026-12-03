@@ -1,11 +1,11 @@
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
+#include "modules/policy/RlEnvModule.h"
 
-#include "igris_c_inference/modules/policy/managers/ActionManager.h"
-#include "igris_c_inference/modules/policy/managers/CommandManager.h"
-#include "igris_c_inference/modules/policy/managers/EventManager.h"
-#include "igris_c_inference/modules/policy/managers/ObservationManager.h"
-#include "igris_c_inference/modules/policy/managers/TerminationManager.h"
-#include "igris_c_inference/modules/policy/runtime/PolicyRuntime.h"
+#include "modules/policy/managers/ActionManager.h"
+#include "modules/policy/managers/CommandManager.h"
+#include "modules/policy/managers/EventManager.h"
+#include "modules/policy/managers/ObservationManager.h"
+#include "modules/policy/managers/TerminationManager.h"
+#include "modules/policy/runtime/PolicyRuntime.h"
 
 #include <algorithm>
 #include <exception>

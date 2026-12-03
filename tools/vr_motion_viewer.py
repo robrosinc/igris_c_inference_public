@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
+import html
 import math
 import threading
 import time
@@ -171,16 +173,17 @@ HTML = r"""<!doctype html>
       clampZoom();
     }, { passive: false });
 
+    function show(frame) {
+      latest = frame;
+      const parts = [latest.source, `frame ${latest.frame_idx ?? "–"}`, `${latest.points.length} bodies`];
+      if (latest.height != null) parts.push(`pelvis ${latest.height.toFixed(3)} m`);
+      if (latest.age_ms != null) parts.push(`age ${latest.age_ms} ms`);
+      statusEl.textContent = parts.filter(Boolean).join(" · ");
+    }
+
     const source = new EventSource("/events");
-    source.onmessage = (event) => {
-      latest = JSON.parse(event.data);
-      const age = latest.age_ms == null ? "unknown" : `${latest.age_ms} ms`;
-      const src = latest.source || "unknown";
-      statusEl.textContent = `frames ${latest.frame_idx ?? "-"} | joints ${latest.points.length} | age ${age} | ${src}`;
-    };
-    source.onerror = () => {
-      statusEl.textContent = "disconnected";
-    };
+    source.onmessage = event => show(JSON.parse(event.data));
+    source.onerror = () => { statusEl.textContent = "disconnected"; };
 
     function rotatePoint(p, center) {
       let x = p[0] - center[0];
@@ -260,6 +263,15 @@ HTML = r"""<!doctype html>
         ctx.stroke();
       }
 
+      for (const [from, to, color] of latest.lines || []) {
+        const a = project(rotatePoint(from, center)), b = project(rotatePoint(to, center));
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
+      }
+
       for (let i = 0; i < projected.length; i++) {
         const p = projected[i];
         ctx.fillStyle = i === 0 ? "#ffcf33" : "#40a6ff";
@@ -275,7 +287,7 @@ HTML = r"""<!doctype html>
 """
 
 
-def parse_args() -> argparse.Namespace:
+def argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--topic", default="teleop/retarget_frame")
     parser.add_argument("--dds-domain-id", type=int, default=0)
@@ -285,7 +297,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--update_hz", "--update-hz", type=float, default=20.0)
-    return parser.parse_args()
+    return parser
 
 
 def decode_pose(frame_id: str, axes: list[float], buttons: list[int]) -> dict[str, Any]:
@@ -331,6 +343,8 @@ def decode_pose(frame_id: str, axes: list[float], buttons: list[int]) -> dict[st
         "link_body_list": body_names,
         "record_meta": metadata.get("record_meta"),
         "root_rot": axes[quaternion_offset:quaternion_offset + 4],
+        "keybody_rot_local": [axes[i:i + 4] for i in range(quaternion_offset + 4, positions_offset, 4)],
+        "sequence": buttons[1],
         "root_pos": axes[root_offset:root_offset + 3],
         "keybody_pos_local": [axes[index:index + 3] for index in range(positions_offset, root_offset, 3)],
     }
@@ -387,8 +401,21 @@ def named_edges(names: list[str]) -> list[tuple[int, int]]:
     return sorted(edges)
 
 
+def display_frame(payload: dict[str, Any]) -> dict[str, Any]:
+    points, names = payload_points(payload)
+    meta = payload.get("record_meta") if isinstance(payload.get("record_meta"), dict) else {}
+    return {
+        "points": points,
+        "names": names,
+        "edges": named_edges(names),
+        "source": meta.get("source") if isinstance(meta, dict) else None,
+        "frame_idx": meta.get("frame_idx") if isinstance(meta, dict) else None,
+    }
+
+
 class LatestFrame:
-    def __init__(self):
+    def __init__(self, render=display_frame):
+        self.render = render
         self.lock = threading.Lock()
         self.frame: dict[str, Any] | None = None
         self.received_at: float | None = None
@@ -398,20 +425,12 @@ class LatestFrame:
 
     def set(self, payload: dict[str, Any]) -> None:
         try:
-            points, names = payload_points(payload)
+            frame = self.render(payload)
         except (ValueError, TypeError, OverflowError) as exc:
             with self.lock:
                 self.invalid_frames += 1
                 self.last_error = str(exc)
             return
-        meta = payload.get("record_meta") if isinstance(payload.get("record_meta"), dict) else {}
-        frame = {
-            "points": points,
-            "names": names,
-            "edges": named_edges(names),
-            "source": meta.get("source") if isinstance(meta, dict) else None,
-            "frame_idx": meta.get("frame_idx") if isinstance(meta, dict) else None,
-        }
         with self.lock:
             self.frame = frame
             self.received_at = time.monotonic()
@@ -431,7 +450,7 @@ class LatestFrame:
             return result
 
 
-def make_handler(latest: LatestFrame, update_hz: float):
+def make_handler(latest: LatestFrame, update_hz: float, *, title="VR Motion Viewer"):
     period = 1.0 / max(1.0, update_hz)
 
     class Handler(BaseHTTPRequestHandler):
@@ -456,7 +475,8 @@ def make_handler(latest: LatestFrame, update_hz: float):
                 self.send_error(404)
 
         def _send_html(self) -> None:
-            body = HTML.encode("utf-8")
+            page = HTML.replace("VR Motion Viewer", html.escape(title))
+            body = page.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -481,15 +501,8 @@ def make_handler(latest: LatestFrame, update_hz: float):
     return Handler
 
 
-def main() -> None:
-    args = parse_args()
-    if not math.isfinite(args.update_hz) or args.update_hz <= 0:
-        raise SystemExit("--update-hz must be positive")
-    if args.dds_domain_id < 0 or not args.dds_namespace.strip():
-        raise SystemExit("Provide a nonnegative DDS domain and a namespace")
-    host = args.host or "127.0.0.1"
-    latest = LatestFrame()
-
+@contextmanager
+def subscribe(args, receive):
     import igris_c_sdk as sdk
 
     interface = args.dds_interface.strip()
@@ -508,6 +521,28 @@ def main() -> None:
     if not factory.IsInitialized():
         raise SystemExit("Failed to initialize the SDK DDS channel")
 
+    qos = sdk.QosProfile.SensorData()
+    qos.depth = 1
+    reader = sdk.JoySubscriber(args.topic, qos)
+    topic = factory.resolve(args.topic)
+    try:
+        if not reader.init(receive):
+            raise SystemExit(f"Could not subscribe to {topic}")
+        print(f"Subscribing to {topic} (DDS domain {args.dds_domain_id})", flush=True)
+        yield
+    finally:
+        reader.stop()
+        factory.Release()
+
+
+def serve_live(args, *, title="VR Motion Viewer", render=display_frame) -> None:
+    if not math.isfinite(args.update_hz) or args.update_hz <= 0:
+        raise SystemExit("--update-hz must be positive")
+    if args.dds_domain_id < 0 or not args.dds_namespace.strip():
+        raise SystemExit("Provide a nonnegative DDS domain and a namespace")
+    host = args.host or "127.0.0.1"
+    latest = LatestFrame(render)
+
     def receive(sample) -> None:
         axes = sample.axes()
         if not axes:  # Active state edge without a pose.
@@ -521,23 +556,13 @@ def main() -> None:
             return
         latest.set(frame)
 
-    qos = sdk.QosProfile.SensorData()
-    qos.depth = 1
-    reader = sdk.JoySubscriber(args.topic, qos)
-    topic = factory.resolve(args.topic)
     try:
-        if not reader.init(receive):
-            raise SystemExit(f"Could not subscribe to {topic}")
-        with ThreadingHTTPServer((host, args.port), make_handler(latest, args.update_hz)) as server:
-            print(f"Subscribing to {topic} (DDS domain {args.dds_domain_id})", flush=True)
-            print(f"VR Motion Viewer: http://{host}:{server.server_port}", flush=True)
+        with subscribe(args, receive), ThreadingHTTPServer((host, args.port), make_handler(latest, args.update_hz, title=title)) as server:
+            print(f"{title}: http://{host}:{server.server_port}", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
         pass
-    finally:
-        reader.stop()
-        factory.Release()
 
 
 if __name__ == "__main__":
-    main()
+    serve_live(argument_parser().parse_args())

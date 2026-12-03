@@ -1,8 +1,8 @@
-#include "igris_c_inference/modules/policy/managers/CommandManager.h"
+#include "modules/policy/managers/CommandManager.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/mdp/commands/CommandTerm.h"
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/mdp/commands/CommandTerm.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <yaml-cpp/yaml.h>
 

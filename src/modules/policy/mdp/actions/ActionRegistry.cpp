@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/mdp/actions/ActionTerm.h"
+#include "modules/policy/mdp/actions/ActionTerm.h"
 
 namespace igris_c_inference::policy::action {
 

@@ -1,7 +1,7 @@
-#include "igris_c_inference/modules/policy/mdp/actions/JointActionTerm.h"
+#include "modules/policy/mdp/actions/JointActionTerm.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <stdexcept>
 #include <utility>

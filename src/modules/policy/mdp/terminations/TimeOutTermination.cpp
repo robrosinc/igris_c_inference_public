@@ -1,6 +1,6 @@
-#include "igris_c_inference/modules/policy/mdp/terminations/TerminationTerm.h"
+#include "modules/policy/mdp/terminations/TerminationTerm.h"
 
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <cmath>
 #include <stdexcept>

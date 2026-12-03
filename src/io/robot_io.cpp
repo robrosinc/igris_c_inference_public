@@ -1,4 +1,4 @@
-#include "igris_c_inference/io/robot_io.hpp"
+#include "io/robot_io.hpp"
 
 #include "igris_c_sdk/channel_factory.hpp"
 #include "igris_c_sdk/qos.hpp"

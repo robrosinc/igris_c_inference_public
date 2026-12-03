@@ -1,10 +1,10 @@
-#include "igris_c_inference/robotHandler.h"
+#include "robotHandler.h"
 
-#include "igris_c_inference/io/robot_io.hpp"
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/managers/CommandManager.h"
-#include "igris_c_inference/modules/policy/managers/TerminationManager.h"
-#include "igris_c_inference/modules/state_handler.hpp"
+#include "io/robot_io.hpp"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/managers/CommandManager.h"
+#include "modules/policy/managers/TerminationManager.h"
+#include "modules/state_handler.hpp"
 
 #include "igris_c_sdk/igris_c_msgs.hpp"
 #include <algorithm>

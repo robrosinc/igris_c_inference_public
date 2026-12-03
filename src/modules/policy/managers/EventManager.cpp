@@ -1,8 +1,8 @@
-#include "igris_c_inference/modules/policy/managers/EventManager.h"
+#include "modules/policy/managers/EventManager.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/mdp/events/EventTerm.h"
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/mdp/events/EventTerm.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <yaml-cpp/yaml.h>
 

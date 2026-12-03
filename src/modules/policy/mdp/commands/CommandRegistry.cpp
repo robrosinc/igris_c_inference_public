@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/mdp/commands/CommandTerm.h"
+#include "modules/policy/mdp/commands/CommandTerm.h"
 
 namespace igris_c_inference::policy::command {
 

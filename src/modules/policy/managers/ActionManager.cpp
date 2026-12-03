@@ -1,9 +1,9 @@
-#include "igris_c_inference/modules/policy/managers/ActionManager.h"
+#include "modules/policy/managers/ActionManager.h"
 
-#include "igris_c_inference/modules/policy/RlEnvModule.h"
-#include "igris_c_inference/modules/policy/mdp/actions/ActionTerm.h"
-#include "igris_c_inference/modules/policy/mdp/actions/JointActionTerm.h"
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
+#include "modules/policy/RlEnvModule.h"
+#include "modules/policy/mdp/actions/ActionTerm.h"
+#include "modules/policy/mdp/actions/JointActionTerm.h"
+#include "modules/policy/utils/YamlConfig.h"
 
 #include <yaml-cpp/yaml.h>
 

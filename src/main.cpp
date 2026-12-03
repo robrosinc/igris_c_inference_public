@@ -1,4 +1,4 @@
-#include "igris_c_inference/robotHandler.h"
+#include "robotHandler.h"
 
 int main(int argc, char **argv) {
   igris_c_inference::RobotHandler robot(argc, argv);

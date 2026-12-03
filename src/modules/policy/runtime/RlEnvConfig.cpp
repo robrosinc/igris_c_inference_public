@@ -1,4 +1,4 @@
-#include "igris_c_inference/modules/policy/runtime/RlEnvConfig.h"
+#include "modules/policy/runtime/RlEnvConfig.h"
 
 #include <yaml-cpp/yaml.h>
 

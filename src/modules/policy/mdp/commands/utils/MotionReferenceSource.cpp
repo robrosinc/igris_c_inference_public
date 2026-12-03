@@ -1,8 +1,8 @@
-#include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceSource.h"
-#include "igris_c_inference/modules/policy/mdp/commands/utils/MotionReferenceHistory.h"
+#include "modules/policy/mdp/commands/utils/MotionReferenceSource.h"
+#include "modules/policy/mdp/commands/utils/MotionReferenceHistory.h"
 
-#include "igris_c_inference/modules/policy/utils/YamlConfig.h"
-#include "igris_c_inference/utils/timing_statistics.hpp"
+#include "modules/policy/utils/YamlConfig.h"
+#include "utils/timing_statistics.hpp"
 
 #include "onnxruntime_cxx_api.h"
 

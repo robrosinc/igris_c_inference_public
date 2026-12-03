@@ -1,4 +1,4 @@
-#include "igris_c_inference/utils/joint_alignment.hpp"
+#include "utils/joint_alignment.hpp"
 
 #include <yaml-cpp/yaml.h>
 
