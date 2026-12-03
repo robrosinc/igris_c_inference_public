@@ -14,6 +14,26 @@ Both guides cover the launch command, network settings, and robot setup for
 their profile. For YAML fields and the shared runtime lifecycle, see the
 [configuration reference](docs/USER_GUIDE.md).
 
+## Model files (Git LFS)
+
+ONNX models are managed with [Git LFS](https://git-lfs.com/). Install Git LFS
+before cloning this repository, then initialize it:
+
+```bash
+git lfs install
+git clone https://github.com/robrosinc/igris_c_inference_public.git
+cd igris_c_inference_public
+git lfs pull
+```
+
+For an existing clone, run `git lfs install` and `git lfs pull` from the
+repository root before building or running inference.
+
+When adding or updating an ONNX model, use `git add` normally. The repository's
+`.gitattributes` applies LFS automatically. Verify tracked models with
+`git lfs ls-files`. Preserve existing models unless their removal is explicitly
+requested. This setup does not convert models in earlier commits to LFS.
+
 ## Build
 
 Install Git and Pixi. Use Ubuntu 24.04 or a host with glibc 2.39 or newer.
