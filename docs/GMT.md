@@ -3,11 +3,11 @@
 Choose GMT to track a full-body motion reference from the SDK DDS teleop producer.
 The reference supplies the leg motion as well as the upper-body pose.
 
-The bundled `gmt_v1.1.0` profile requires a version of `igris_c_teleop_public`
+The bundled `gmt_v1.1.1` profile requires a version of `igris_c_teleop_public`
 that publishes v2 reference messages over DDS. Follow the deployment's robot
 setup and place the robot in a pose compatible with the reference before entering teleop.
-The GMT v1.1.0 deployment guidance recommends starting from walk mode before
-switching to teleop to reduce the startup jolt. [GMT v1.1.0 profile](../config/gmt_v1.1.0/README.md)
+The GMT v1.1.1 deployment guidance recommends starting from walk mode before
+switching to teleop to reduce the startup jolt. [GMT v1.1.1 profile](../config/gmt_v1.1.1/README.md)
 
 ## Run GMT
 
@@ -19,7 +19,7 @@ switching to teleop to reduce the startup jolt. [GMT v1.1.0 profile](../config/g
    below from the inference repository root.
 
 ```bash
-pixi run --locked run --config config/gmt_v1.1.0/params.yaml
+pixi run --locked run --config config/gmt_v1.1.1/params.yaml
 ```
 
 Use `params_direct.yaml` from the same directory for direct arm control. The
@@ -127,7 +127,7 @@ Use the read-only viewer to inspect the incoming pose before starting tracking.
 
 - Packages the `1130-bones-augment-newcontact` model and its matching configuration.
 
-### GMT v1.1.0
+### GMT v1.1.1
 
 - Updated the motion-tracking model and documented teleop network setup.
 - Added timestamp-based history, reference holding on input loss, and automatic recovery.
