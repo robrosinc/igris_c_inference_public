@@ -66,10 +66,10 @@ StandingPattern::StandingPattern(const RobotModel &model, const YAML::Node &rig,
       com_check_below_height_(standing["com_check_below_height"].as<float>(
           std::numeric_limits<float>::max())),
       half_extent_(ik_.contacts()[0].halfExtent) {
-  for (const double value : {pitch_rate_, min_height_, max_height_,
-                             height_rate_, walk_height_deceleration_,
-                             fore_aft_rate_, waist_fraction_, com_margin_,
-                             static_cast<double>(com_check_below_height_)})
+  for (const double value :
+       {pitch_rate_, min_height_, max_height_, height_rate_,
+        walk_height_deceleration_, fore_aft_rate_, waist_fraction_, com_margin_,
+        static_cast<double>(com_check_below_height_)})
     if (!std::isfinite(value))
       throw std::runtime_error("Non-finite standing setting");
   if (min_height_ <= 0 || min_height_ > walking_height_ ||
@@ -247,8 +247,9 @@ StandingPattern::legAngles(double height, double x, double pelvisPitch) const {
   return joints;
 }
 
-double StandingPattern::sagittalMargin(double height, double x, double pelvis_pitch,
-                                      double torso_pitch, const Eigen::Vector3d &legs) const {
+double StandingPattern::sagittalMargin(double height, double x,
+                                       double pelvis_pitch, double torso_pitch,
+                                       const Eigen::Vector3d &legs) const {
   const Complex pelvis{x, height};
   const Complex pelvis_rotation = rotation(pelvis_pitch);
   const Complex hip = pelvis + pelvis_rotation * hip_;
@@ -256,7 +257,8 @@ double StandingPattern::sagittalMargin(double height, double x, double pelvis_pi
   const Complex lower_leg = rotation(pelvis_pitch + legs.x() + legs.y());
   const Complex knee_position = hip + upper_leg * thigh_;
   const double com =
-      (segments_[0].mass * pelvis + segments_[0].moment * rotation(torso_pitch) +
+      (segments_[0].mass * pelvis +
+       segments_[0].moment * rotation(torso_pitch) +
        segments_[1].mass * pelvis + segments_[1].moment * pelvis_rotation +
        segments_[2].mass * hip + segments_[2].moment * upper_leg +
        segments_[3].mass * knee_position + segments_[3].moment * lower_leg +
@@ -266,9 +268,9 @@ double StandingPattern::sagittalMargin(double height, double x, double pelvis_pi
   return half_extent_.x() - std::abs(com);
 }
 
-Eigen::Vector2d StandingPattern::deepStance(double height, double back,
-                                            double forward,
-                                            std::optional<double> margin) const {
+Eigen::Vector2d
+StandingPattern::deepStance(double height, double back, double forward,
+                            std::optional<double> margin) const {
   const double reach = std::abs(thigh_) + std::abs(shank_);
   const double right_angle = .5 * std::acos(-1.);
   for (double tilt = 0; tilt <= right_angle; tilt += .002) {
@@ -281,7 +283,8 @@ Eigen::Vector2d StandingPattern::deepStance(double height, double back,
     const double center = (ankle_ - hip).real();
     for (double x = center - dx; x <= center + dx; x += .0005) {
       const auto legs = legAngles(height, x, pelvis_pitch);
-      if (legs && (!margin || sagittalMargin(height, x, pelvis_pitch, tilt, *legs) >= *margin))
+      if (legs && (!margin || sagittalMargin(height, x, pelvis_pitch, tilt,
+                                             *legs) >= *margin))
         return {tilt, x};
     }
   }
@@ -297,7 +300,8 @@ void StandingPattern::seedLegs(Pose &pose,
 }
 
 double StandingPattern::supportMargin(Pose pose, const Feet &feet,
-                                      double heading, double *fore_aft_com) const {
+                                      double heading,
+                                      double *fore_aft_com) const {
   for (const auto &[address, value] : balance_joints_)
     pose[address] = value;
   model_.forward(data_.get(), pose);
@@ -387,9 +391,10 @@ void StandingPattern::advance(LegIKSolution &state, const Feet &feet,
   if (!descending || !check_com)
     descent_yaw_roll_limit_.reset();
   const double yaw_roll = std::hypot(relative_yaw, roll);
-  const double max_scale = descent_yaw_roll_limit_ && yaw_roll > *descent_yaw_roll_limit_
-                               ? *descent_yaw_roll_limit_ / yaw_roll
-                               : 1.;
+  const double max_scale =
+      descent_yaw_roll_limit_ && yaw_roll > *descent_yaw_roll_limit_
+          ? *descent_yaw_roll_limit_ / yaw_roll
+          : 1.;
   if (!wants_walk && !needs_walk_preparation_ &&
       target_height == state.height && desired_pitch >= back &&
       desired_pitch <= forward) {
@@ -429,11 +434,13 @@ void StandingPattern::advance(LegIKSolution &state, const Feet &feet,
       previous_sagittal_margin = sagittalMargin(
           state.height, state.offset.x(), pelvis_pitch_, torso_pitch_, *legs);
   }
-  const bool recovering = check_com &&
-      (previous_margin < com_margin_ || previous_sagittal_margin < com_margin_);
-  const double next_height = recovering ? state.height :
-      approach(state.height, target_height, height_step);
-  const double required_margin = std::min(com_margin_, previous_margin) + .00015;
+  const bool recovering = check_com && (previous_margin < com_margin_ ||
+                                        previous_sagittal_margin < com_margin_);
+  const double next_height =
+      recovering ? state.height
+                 : approach(state.height, target_height, height_step);
+  const double required_margin =
+      std::min(com_margin_, previous_margin) + .00015;
   // At a settled height, accept only progress toward the commanded torso.
   const bool holding_height =
       !recovering && !wants_walk && target_height == state.height;
@@ -481,11 +488,13 @@ void StandingPattern::advance(LegIKSolution &state, const Feet &feet,
           return false;
         const double overflow =
             torso_pitch - std::clamp(torso_pitch, back, forward);
-        const double pelvis_pitch = approach(pelvis_pitch_, overflow, pitch_step);
+        const double pelvis_pitch =
+            approach(pelvis_pitch_, overflow, pitch_step);
         // Reserve space for the small change caused by the wider 3D stance.
         const auto legs = legAngles(height, x, pelvis_pitch);
-        if (!legs || (check_com && sagittalMargin(height, x, pelvis_pitch,
-                                                  torso_pitch, *legs) < sagittal_margin))
+        if (!legs ||
+            (check_com && sagittalMargin(height, x, pelvis_pitch, torso_pitch,
+                                         *legs) < sagittal_margin))
           return false;
         ++refinements;
         LegIKProblem problem{feet, center + heading_rotation *
@@ -494,7 +503,8 @@ void StandingPattern::advance(LegIKSolution &state, const Feet &feet,
             torsoRotation(heading, pelvis_pitch, 0).toRotationMatrix();
         Pose seed = state.pose;
         seedLegs(seed, *legs);
-        auto solution = ik_.solve(problem, seed, Eigen::Vector2d::Zero(), height);
+        auto solution =
+            ik_.solve(problem, seed, Eigen::Vector2d::Zero(), height);
         if (!solution.converged || (solution.pose.tail(state.pose.size() - 7) -
                                     state.pose.tail(state.pose.size() - 7))
                                            .cwiseAbs()
@@ -514,7 +524,8 @@ void StandingPattern::advance(LegIKSolution &state, const Feet &feet,
           const double shortfall =
               required_margin - supportMargin(solution.pose, feet, heading);
           if (shortfall > 0.) {
-            // Use the measured 3D deficit to screen the next sagittal candidate.
+            // Use the measured 3D deficit to screen the next sagittal
+            // candidate.
             sagittal_margin += shortfall;
             return false;
           }
