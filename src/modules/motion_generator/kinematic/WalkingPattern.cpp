@@ -124,20 +124,16 @@ WalkingPattern::sample(const Eigen::Vector3d &velocity, double dt) {
   LegIKProblem problem{next.sample(), next.pelvis(nominal_height_)};
   problem.rotation = yawRotation(heading).toRotationMatrix();
   problem.minimumHeight = minimum_height_;
-  double torso_blend = closed ? 0. : 1.;
   if (next.step) {
     const auto &step = *next.step;
     const double phase = (next.time - step.start) / (step.end - step.start);
     problem.kneeWeights[step.swing] =
         1 - smoothPhase(phase / knee_transition_) +
         smoothPhase((phase - (1 - knee_transition_)) / knee_transition_);
-    if (step.starting)
-      problem.kneeWeights *= smoothPhase(phase / knee_transition_);
-    torso_blend = step.stopping ? 1. - smoothPhase(phase) : 1.;
   }
 
-  return Sample{std::move(next),    new_swing, closed,
-                std::move(problem), heading,   torso_blend};
+  return Sample{std::move(next), new_swing, closed, std::move(problem),
+                heading};
 }
 
 LegIKSolution WalkingPattern::solve(const Sample &sample,

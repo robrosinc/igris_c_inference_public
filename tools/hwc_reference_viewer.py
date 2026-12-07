@@ -44,7 +44,7 @@ class HwcRig:
             for axis, color in zip(([.09, 0, 0], [0, .09, 0], [0, 0, .09]), ("#fa806c", "#77cf96", "#66adff")):
                 lines.append([points[index[name]], world_point(name, axis), color])
         return dict(points=points, names=names, edges=[[index[a], index[b]] for a, b in self.bones],
-                    lines=lines, height=points[index["Link_Waist_Pitch"]][2],
+                    lines=lines, hip_height=0.5 * (points[index["Link_Hip_Pitch_Left"]][2] + points[index["Link_Hip_Pitch_Right"]][2]),
                     source="HWC fused reference", frame_idx=payload["sequence"])
 
 

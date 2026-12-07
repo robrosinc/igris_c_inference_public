@@ -44,7 +44,6 @@ void FootTrajectory::begin(
   Step p;
   p.before = p.after = feet;
   p.initialPitch = pitch_;
-  p.starting = first_;
   p.stopping = !command;
   p.swing = command ? int(footstep::contactIndex(command->swing)) : nextSwing_;
   const int stance = 1 - p.swing;
@@ -75,6 +74,7 @@ void FootTrajectory::begin(
     roll = 0;
   p.toePitch = config_["toe_off_pitch"].as<double>() * roll;
   p.heelPitch = -config_["heel_strike_pitch"].as<double>() * roll;
+  p.liftOffPitch = first_ ? p.toePitch : pitch_[p.swing];
   p.clearance = config_["swing_height"].as<double>();
   p.startVelocity = centerVelocity_;
   p.endVelocity = p.stopping
@@ -115,6 +115,10 @@ FootTrajectory::Feet FootTrajectory::sample() const {
           smoothPhase((phase - config_["heel_lift_start"].as<double>()) /
                       (1 - config_["heel_lift_start"].as<double>()));
   out[stance] = rolled(p.before[stance], stance, pitch);
+  const double transfer =
+      smoothPhase((time - p.start) / (p.swingStart - p.start));
+  const double takeoff =
+      (1 - transfer) * p.initialPitch[p.swing] + transfer * p.liftOffPitch;
   const double u =
       std::clamp((time - p.swingStart) / (p.end - p.swingStart), 0., 1.);
   // Integral of a Beta(4, b) speed profile: zero velocity, acceleration and
@@ -133,10 +137,11 @@ FootTrajectory::Feet FootTrajectory::sample() const {
   const double lift = 64 * std::pow(u, 3) * std::pow(1 - u, 3),
                swingPitch = config_["swing_pitch"].as<double>();
   const double flyingPitch =
-      u < .4 ? (1 - smoothPhase(u / .4)) * p.initialPitch[p.swing] +
-                   smoothPhase(u / .4) * swingPitch
-             : (1 - smoothPhase((u - .4) / .6)) * swingPitch +
-                   smoothPhase((u - .4) / .6) * p.heelPitch;
+      time <= p.swingStart ? takeoff
+      : u < .4             ? (1 - smoothPhase(u / .4)) * p.liftOffPitch +
+                     smoothPhase(u / .4) * swingPitch
+               : (1 - smoothPhase((u - .4) / .6)) * swingPitch +
+                     smoothPhase((u - .4) / .6) * p.heelPitch;
   out[p.swing] = rolled(flat, p.swing, flyingPitch, lift);
   const double rollHeight =
       out[p.swing].translation().z() - flat.translation().z();

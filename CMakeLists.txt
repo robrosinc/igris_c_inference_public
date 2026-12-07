@@ -121,6 +121,9 @@ target_link_libraries(
          yaml-cpp::yaml-cpp onnxruntime::onnxruntime
   PRIVATE "${RBDL_LIBRARY}" "${qpOASES_LIBRARY}" tinyxml2::tinyxml2)
 
+add_executable(standing_sweep tools/standing_sweep.cpp)
+target_link_libraries(standing_sweep PRIVATE igris_c_inference_core)
+
 add_executable(igris_c_inference_node src/main.cpp)
 target_link_libraries(igris_c_inference_node PRIVATE igris_c_inference_core)
 

@@ -16,10 +16,10 @@ walking:
     max_foot_torso_yaw: 1.0
 
   trajectory:
-    pelvis_height: 0.88  # Initial pelvis height guess above ground (m); IK can adjust it within its bounds.
+    pelvis_height: 0.90  # Initial pelvis height guess above ground (m); IK can adjust it within its bounds.
     step_time: 0.5  # Normal time between successive foot landings (s); a left/right cycle takes twice this.
     double_support: 0.01  # Planned two-foot contact time before each normal swing (s); reduces swing time.
-    start_transfer: 0.17  # Two-foot preparation time before the first swing after starting (s).
+    start_transfer: 0.01  # Two-foot preparation time before the first swing after starting (s).
     foot_width: 0.25  # Foot-center spacing when starting and stopping (m).
     # Default peak sole-center lift (m), including lift from foot tilt; tilting can exceed a small setting.
     swing_height: 0.10
@@ -59,15 +59,17 @@ walking:
       Joint_Knee_Pitch_Right: [0.23, 1.98]
 
 standing:
+  bend_range: [-0.2, 1.7]  # Sagittal command in radians, positive forward.
+  seed_table: data/standing_seeds.csv
   mjcf: ../../assets/igris_c/igris_c_v2.xml
-  min_height: 0.50  # Standing height above the sole plane (m).
-  max_height: 0.90
+  min_hip_height: 0.36  # Midpoint of the hip-pitch joints above the sole plane (m).
+  max_hip_height: 0.76
   height_rate: 0.12  # Maximum height velocity (m/s).
-  walk_height_deceleration: 0.4  # Pelvis braking acceleration (m/s²) when rising to walk.
+  walk_height_deceleration: 0.4  # Hip-height braking acceleration (m/s²) when rising to walk.
   fore_aft_rate: 0.25  # Maximum standing fore-aft velocity (m/s).
   waist_fraction: 0.80  # Fraction of waist travel used before pitching the pelvis.
-  com_check_below_height: 0.70  # Apply standing CoM checks below this commanded pelvis height (m).
-  com_margin: 0.04  # Inward margin from the standing support polygon (m).
+  com_check_below_height: 0.56  # Apply the sagittal CoM margin strictly below this commanded hip height (m).
+  com_margin: 0.02  # Inward margin from the standing support polygon (m).
   pitch_rate: 1.0  # Maximum pelvis pitch change with both feet planted (rad/s).
   ik:
     joint_regularization: 0.05

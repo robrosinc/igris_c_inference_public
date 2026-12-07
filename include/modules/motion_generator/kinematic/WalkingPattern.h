@@ -12,7 +12,7 @@ public:
     std::optional<footstep::ContactId> new_swing;
     bool closed;
     LegIKProblem target;
-    double heading, torso_blend;
+    double heading;
   };
 
   WalkingPattern(const RobotModel &model, const YAML::Node &rig,

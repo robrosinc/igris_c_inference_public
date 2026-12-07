@@ -17,7 +17,17 @@ namespace {
 
 using namespace kinematic;
 using Joy = sensor_msgs::msg::dds_::Joy_;
-constexpr char kPelvisHeightTag[] = "igris_c.pelvis_height.v1";
+constexpr char kHipHeightTag[] = "igris_c.hip_height.v1";
+
+struct RelativeHeading {
+  double origin = 0., target = 0.;
+
+  void update(double measured, bool realign, double limit) {
+    if (realign)
+      origin = measured - target;
+    target = std::clamp(wrap(measured - origin), -limit, limit);
+  }
+};
 
 class KinematicMotionSource final : public MotionReferenceSource {
 public:
@@ -33,27 +43,25 @@ public:
         torso_name_(yaml::required<std::string>(params, "torso_body", where)),
         torso_(model_.body(torso_name_)), pelvis_(generator_.pelvisBody()),
         velocity_(yaml::required<std::string>(params, "velocity", where)),
-        upper_timeout_(yaml::required<int>(params, "upper_timeout_ms", where)),
         yaw_limit_(yaml::required<double>(params, "torso_yaw_limit", where)),
         upper_rate_(yaml::required<double>(params, "upper_rate", where)),
         dt_(1.0 / context.policyHz) {
     yaml::checkKeys(params,
                     {"generator", "torso_body", "waist_joints", "velocity",
                      "upper_timeout_ms", "torso_yaw_limit", "upper_rate",
-                     "upper", "pelvis_height", "reference_topic"},
+                     "upper", "hip_height", "reference_topic",
+                     "standing_neck_pitch_joint"},
                     where);
-    if (upper_timeout_.count() <= 0 || !std::isfinite(yaw_limit_) ||
-        yaw_limit_ < 0 || yaw_limit_ > std::acos(-1.0) ||
-        !std::isfinite(upper_rate_) || upper_rate_ <= 0 || dt_ > 0.1)
+    if (!std::isfinite(yaw_limit_) || yaw_limit_ < 0 ||
+        yaw_limit_ > std::acos(-1.0) || !std::isfinite(upper_rate_) ||
+        upper_rate_ <= 0 || dt_ > 0.1)
       throw std::runtime_error(where + ": invalid upper limits or policy rate");
-    if (const auto height = params["pelvis_height"]) {
-      const std::string location = where + ".pelvis_height";
+    if (const auto height = params["hip_height"]) {
+      const std::string location = where + ".hip_height";
       yaml::checkKeys(height, {"topic", "stale_after_ms"}, location);
       height_topic_ = yaml::required<std::string>(height, "topic", location);
-      height_timeout_ = std::chrono::milliseconds(
-          yaml::required<int>(height, "stale_after_ms", location));
-      if (height_topic_.empty() || height_timeout_.count() <= 0)
-        throw std::runtime_error(location + ": invalid DDS topic or timeout");
+      if (height_topic_.empty())
+        throw std::runtime_error(location + ": empty DDS topic");
     }
 
     const auto upper = params["upper"];
@@ -69,6 +77,16 @@ public:
       throw std::runtime_error(where + ": DDS anchor must match torso_body");
 
     const auto &waist = generator_.waist().addresses();
+    const auto waist_names =
+        yaml::readNames(params["waist_joints"], where + ".waist_joints");
+    for (int i = 0; i < 2; ++i) {
+      const auto it =
+          std::find(input_names.begin(), input_names.end(), waist_names[i]);
+      if (it == input_names.end())
+        throw std::runtime_error(
+            where + ": standing requires waist yaw and roll references");
+      waist_inputs_[i] = it - input_names.begin();
+    }
     for (const auto &joint : context.env.robotConfig().joints) {
       joint_names_.push_back(joint.model_joint);
       const auto &rig_joint = model_.jointInfo(model_.joint(joint.model_joint));
@@ -99,6 +117,23 @@ public:
           {rig_joint.positionIndex, input - input_names.begin(), low, high});
     }
 
+    if (params["standing_neck_pitch_joint"]) {
+      const auto name = yaml::required<std::string>(
+          params, "standing_neck_pitch_joint", where);
+      const auto &pitch = model_.jointInfo(model_.joint(name));
+      const auto upper_joint =
+          std::find_if(upper_joints_.begin(), upper_joints_.end(),
+                       [&](const UpperJoint &joint) {
+                         return joint.address == pitch.positionIndex;
+                       });
+      if (upper_joint == upper_joints_.end() ||
+          pitch.type != RobotModel::JointType::Hinge ||
+          !pitch.axis.isApprox(Eigen::Vector3d::UnitY()))
+        throw std::runtime_error(
+            where + ": standing neck pitch must be an upper-body +Y hinge");
+      neck_pitch_ = NeckPitch{*upper_joint, pitch.body};
+    }
+
     for (int id = 1; id < static_cast<int>(model_.bodies().size()); ++id)
       body_names_.push_back(model_.bodyInfo(id).name);
     if (params["reference_topic"]) {
@@ -114,7 +149,10 @@ public:
           {1, 0, static_cast<int32_t>(body_names_.size()), 15});
     }
     upper_ = createMotionReferenceSource(upper, context, where + ".upper");
-    upper_->configureResume(upper_timeout_, 1);
+    const auto timeout = std::chrono::milliseconds(
+        params["upper_timeout_ms"] ? params["upper_timeout_ms"].as<int>()
+                                   : 100);
+    upper_->configureResume(timeout, 1, GapRecovery::KeepLatestPose);
   }
 
   bool start() override {
@@ -147,10 +185,14 @@ public:
   void reset() override {
     upper_->reset();
     generator_.reset();
-    height_accept_after_ = Clock::now();
+    {
+      std::lock_guard<std::mutex> lock(height_mutex_);
+      latest_height_.reset();
+    }
     history_.clear();
     operator_epoch_.reset();
-    torso_yaw_ = 0;
+    walking_heading_ = {};
+    standing_heading_ = {};
     torso_command_.setIdentity();
     previous_pose_.resize(0);
     world_origin_.setZero();
@@ -158,8 +200,7 @@ public:
   }
 
   bool waitUntilReady(std::size_t, std::chrono::milliseconds timeout) override {
-    return upper_->waitUntilReady(1, timeout) &&
-           !upper_->stale(Clock::now(), upper_timeout_);
+    return upper_->waitUntilReady(1, timeout);
   }
 
   bool stale(Clock::time_point, std::chrono::milliseconds) const override {
@@ -178,10 +219,7 @@ public:
 
     std::vector<MotionReferenceFrame> upper_frames;
     const bool ready = upper_->frames(context.policyStep, 1, upper_frames);
-    const bool fresh =
-        ready &&
-        Clock::now() - upper_frames.front().received_at <= upper_timeout_;
-    const MotionReferenceFrame *input = fresh ? &upper_frames.front() : nullptr;
+    const MotionReferenceFrame *input = ready ? &upper_frames.front() : nullptr;
     Eigen::Vector3d command = Eigen::Vector3d::Zero();
     std::optional<Eigen::Quaterniond> torso;
     if (input) {
@@ -190,20 +228,16 @@ public:
       torso = torso_command_;
     }
 
-    const bool accepts_height =
-        height_subscriber_ && input && command.isZero(0.) &&
-        generator_.mode() == KinematicGenerator::Mode::Standing;
-    const auto height =
-        accepts_height ? latestHeight(Clock::now()) : std::nullopt;
     if (!input || velocity->second.timeout_stop)
       generator_.cancelPendingStep();
     Eigen::Vector3d origin_shift;
-    Pose pose = generator_.advance(command, torso, height, dt_, upper_rate_,
-                                   origin_shift);
-    // A packet received before the gait settles cannot become a standing
-    // target.
-    if (!accepts_height)
-      height_accept_after_ = Clock::now();
+    std::optional<StandingCommand> standing;
+    if (input)
+      standing = StandingCommand::fromReference(
+          torso_command_, input->joint_position[waist_inputs_[0]],
+          input->joint_position[waist_inputs_[1]], standing_heading_.target);
+    Pose pose = generator_.advance(command, torso, latestHeight(), dt_,
+                                   upper_rate_, origin_shift, standing);
     composeUpperJoints(pose, input);
     world_origin_ += origin_shift;
     if (previous_pose_.size() != 0)
@@ -263,20 +297,16 @@ private:
   }
 
   void ingestHeight(const Joy &sample) {
-    if (sample.header().frame_id() != kPelvisHeightTag ||
+    if (sample.header().frame_id() != kHipHeightTag ||
         sample.axes().size() != 1 || !sample.buttons().empty() ||
         !std::isfinite(sample.axes().front()))
       return;
     std::lock_guard<std::mutex> lock(height_mutex_);
     latest_height_ = sample.axes().front();
-    height_received_at_ = Clock::now();
   }
 
-  std::optional<double> latestHeight(Clock::time_point now) {
+  std::optional<double> latestHeight() {
     std::lock_guard<std::mutex> lock(height_mutex_);
-    if (height_received_at_ <= height_accept_after_ ||
-        now - height_received_at_ > height_timeout_)
-      return std::nullopt;
     return latest_height_;
   }
 
@@ -286,37 +316,78 @@ private:
     double low, high;
   };
 
+  struct NeckPitch {
+    UpperJoint joint;
+    int body;
+  };
+
   void updateTorso(const MotionReferenceFrame &frame) {
     const auto anchor = std::find(frame.body_names.begin(),
                                   frame.body_names.end(), torso_name_);
     const auto &rotation =
         frame.world_from_body.at(anchor - frame.body_names.begin());
     const double raw_yaw = yaw(rotation.toRotationMatrix());
-    if (operator_epoch_ != frame.stream_epoch) {
-      operator_epoch_ = frame.stream_epoch;
-      operator_heading_ = raw_yaw - torso_yaw_;
-    }
-    torso_yaw_ =
-        std::clamp(wrap(raw_yaw - operator_heading_), -yaw_limit_, yaw_limit_);
-    // Use the operator's tilt and bounded relative yaw in the walking frame.
-    torso_command_ = yawRotation(torso_yaw_ - raw_yaw) * rotation;
+    const bool realign = operator_epoch_ != frame.stream_epoch;
+    operator_epoch_ = frame.stream_epoch;
+    walking_heading_.update(raw_yaw, realign, yaw_limit_);
+    standing_heading_.update(verticalTwist(rotation), realign, yaw_limit_);
+    torso_command_ = yawRotation(walking_heading_.target - raw_yaw) * rotation;
+  }
+
+  double standingNeckPitch(const Pose &pose, const MotionReferenceFrame &input,
+                           const NeckPitch &neck) {
+    // Reconstruct the incoming head orientation even for a torso-only body
+    // list.
+    Pose reference = pose;
+    for (const auto &joint : upper_joints_)
+      reference[joint.address] = input.joint_position[joint.input];
+    model_.forward(data_.get(), reference);
+    const Eigen::Matrix3d desired =
+        torso_command_.toRotationMatrix() *
+        model_.transform(data_.get(), torso_).linear().transpose() *
+        model_.transform(data_.get(), neck.body).linear();
+
+    // The generated torso and the rate-limited neck yaw determine the pitch
+    // plane.
+    model_.forward(data_.get(), pose);
+    const Eigen::Matrix3d head =
+        model_.transform(data_.get(), neck.body).linear();
+    const double vertical = std::hypot(head(2, 0), head(2, 2));
+    if (vertical < 1e-8 || std::hypot(desired(2, 0), desired(2, 2)) < 1e-8)
+      return input.joint_position[neck.joint.input];
+
+    // A +Y pitch rotates forward (+X) towards -Z. Match the forward axis's
+    // world elevation, retaining the reference branch through a 90-degree bow.
+    const double sine = std::clamp(-desired(2, 0) / vertical, -1., 1.);
+    const double cosine =
+        std::copysign(std::sqrt(1. - sine * sine), desired(2, 2));
+    const double correction =
+        wrap(std::atan2(sine, cosine) - std::atan2(-head(2, 0), head(2, 2)));
+    return pose[neck.joint.address] + correction;
   }
 
   void composeUpperJoints(Pose &pose, const MotionReferenceFrame *input) {
-    const auto rate_limit = [&](int address, double goal) {
-      const double last =
-          previous_pose_.size() != 0 ? previous_pose_[address] : pose[address];
-      return last +
-             std::clamp(goal - last, -upper_rate_ * dt_, upper_rate_ * dt_);
+    const auto apply = [&](const UpperJoint &joint, double goal) {
+      const double last = previous_pose_.size() != 0
+                              ? previous_pose_[joint.address]
+                              : pose[joint.address];
+      const double step = upper_rate_ * dt_;
+      pose[joint.address] = std::clamp(
+          last + std::clamp(goal - last, -step, step), joint.low, joint.high);
     };
+    const bool adapt = input && neck_pitch_ &&
+                       generator_.mode() == KinematicGenerator::Mode::Standing;
     for (const auto &joint : upper_joints_) {
+      if (adapt && joint.address == neck_pitch_->joint.address)
+        continue;
       const double goal = input ? input->joint_position[joint.input]
                           : previous_pose_.size() != 0
                               ? previous_pose_[joint.address]
                               : pose[joint.address];
-      pose[joint.address] =
-          std::clamp(rate_limit(joint.address, goal), joint.low, joint.high);
+      apply(joint, goal);
     }
+    if (adapt)
+      apply(neck_pitch_->joint, standingNeckPitch(pose, *input, *neck_pitch_));
   }
 
   MotionReferenceFrame buildFrame(const Pose &pose) {
@@ -363,29 +434,28 @@ private:
   KinematicGenerator generator_;
   const RobotModel &model_;
   RobotModel::DataPtr data_;
+  std::array<Eigen::Index, 2> waist_inputs_;
   std::string torso_name_;
   int torso_, pelvis_;
   std::string velocity_, height_topic_, reference_topic_;
   Joy reference_message_;
   std::unique_ptr<igris_c_sdk::Publisher<Joy>> reference_publisher_;
-  std::chrono::milliseconds upper_timeout_;
-  std::chrono::milliseconds height_timeout_{0};
   double yaw_limit_, upper_rate_, dt_;
   std::unique_ptr<MotionReferenceSource> upper_;
   std::vector<UpperJoint> upper_joints_;
+  std::optional<NeckPitch> neck_pitch_;
   std::vector<std::string> joint_names_, body_names_;
   std::vector<int> joint_addresses_;
   std::deque<MotionReferenceFrame> history_;
   std::optional<uint64_t> operator_epoch_;
-  double operator_heading_ = 0, torso_yaw_ = 0;
+  RelativeHeading walking_heading_, standing_heading_;
   Eigen::Quaterniond torso_command_ = Eigen::Quaterniond::Identity();
   Pose previous_pose_;
   Eigen::Vector3d world_origin_ = Eigen::Vector3d::Zero();
   Transform previous_anchor_ = Transform::Identity();
   uint64_t sequence_ = 0;
   std::mutex height_mutex_;
-  double latest_height_ = 0;
-  Clock::time_point height_received_at_{}, height_accept_after_{};
+  std::optional<double> latest_height_;
   std::unique_ptr<igris_c_sdk::Subscriber<Joy>> height_subscriber_;
 };
 

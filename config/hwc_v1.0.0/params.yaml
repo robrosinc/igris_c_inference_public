@@ -1,6 +1,6 @@
 igris_c_inference:
   robot:
-    domain_id: 0
+    domain_id: 91
     namespace: "igris_c_IG00"
     cyclonedds_xml_path: ""
     state_topic: lowstate

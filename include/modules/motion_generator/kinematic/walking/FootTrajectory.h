@@ -13,9 +13,9 @@ public:
     Feet before, after;
     Eigen::Vector2d initialPitch;
     Eigen::Vector2d startVelocity, endVelocity;
-    double start, end, swingStart, toePitch, heelPitch, clearance;
+    double start, end, swingStart, toePitch, heelPitch, liftOffPitch, clearance;
     int swing;
-    bool starting, stopping;
+    bool stopping;
   };
   FootTrajectory(const YAML::Node &config, const Eigen::Vector2d &halfLengths);
   void reset(const Feet &feet);

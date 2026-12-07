@@ -176,7 +176,7 @@ HTML = r"""<!doctype html>
     function show(frame) {
       latest = frame;
       const parts = [latest.source, `frame ${latest.frame_idx ?? "–"}`, `${latest.points.length} bodies`];
-      if (latest.height != null) parts.push(`pelvis ${latest.height.toFixed(3)} m`);
+      if (latest.hip_height != null) parts.push(`hip ${latest.hip_height.toFixed(3)} m`);
       if (latest.age_ms != null) parts.push(`age ${latest.age_ms} ms`);
       statusEl.textContent = parts.filter(Boolean).join(" · ");
     }

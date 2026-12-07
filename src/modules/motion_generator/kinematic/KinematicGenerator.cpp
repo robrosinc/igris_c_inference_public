@@ -26,17 +26,17 @@ YAML::Node loadConfig(const std::filesystem::path &path) {
 
 KinematicGenerator::KinematicGenerator(
     const std::filesystem::path &generator_path, const RobotConfig &robot,
-    const std::string &torso, const std::vector<std::string> &waist_joints)
+    const std::string &torso, const std::vector<std::string> &waist_joints,
+    bool load_standing_seeds)
     : config_(loadConfig(generator_path)),
       model_((generator_path.parent_path() / config_["model"].as<std::string>())
                  .string()),
       data_(model_.makeData()),
       walking_(model_, config_["rig"], config_["walking"], robot),
       waist_(model_, robot, torso, pelvisBody(), waist_joints),
-      torso_(model_.body(torso)),
       standing_(model_, config_["rig"], config_["standing"], robot,
-                generator_path.parent_path(), waist_, torso_,
-                walking_.nominalHeight()),
+                generator_path.parent_path(), waist_, walking_.nominalHeight(),
+                walking_.feet(), load_standing_seeds),
       initial_(walking_.initialStance()) {
   standing_.checkInitialStance(initial_.pose, walking_.feet());
   reset();
@@ -58,16 +58,11 @@ bool KinematicGenerator::solveWalkingSample(
     return false;
 
   const auto apply_torso = [&](Pose &pose) {
-    if (!torso && sample.torso_blend == 1.)
+    if (!torso)
       return;
     model_.forward(data_.get(), pose);
     const auto pelvis = model_.transform(data_.get(), pelvisBody());
-    auto target = torso.value_or(
-        yawRotation(-yaw(pelvis.linear())) *
-        Eigen::Quaterniond(model_.transform(data_.get(), torso_).linear()));
-    if (sample.torso_blend < 1.)
-      target = Eigen::Quaterniond::Identity().slerp(sample.torso_blend, target);
-    waist_.apply(pose, pelvis, target, state_.pose, waist_change, data_.get());
+    waist_.apply(pose, pelvis, *torso, state_.pose, waist_change, data_.get());
   };
   apply_torso(solved.pose);
   if (sample.closed && !standing_.supportsLanding(
@@ -89,7 +84,8 @@ const Pose &
 KinematicGenerator::advance(const Eigen::Vector3d &velocity,
                             const std::optional<Eigen::Quaterniond> &torso,
                             std::optional<double> height_target, double dt,
-                            double waist_rate, Eigen::Vector3d &origin_shift) {
+                            double waist_rate, Eigen::Vector3d &origin_shift,
+                            std::optional<StandingCommand> standing_command) {
   origin_shift.setZero();
   const auto &requested = velocity.isZero(0.) ? pending_velocity_ : velocity;
   auto sample = walking_.sample(requested, dt);
@@ -97,10 +93,15 @@ KinematicGenerator::advance(const Eigen::Vector3d &velocity,
     pending_velocity_ = requested;
   if (!sample || (!walking() && !standing_.readyToWalk(state_))) {
     mode_ = pending_velocity_.isZero(0.) ? Mode::Standing : Mode::Transition;
-    if (torso)
-      standing_.advance(state_, walking_.feet(), walking_.heading(), *torso,
-                        height_target, mode_ == Mode::Transition, dt,
-                        waist_rate);
+    if (!standing_command && torso) {
+      const auto r = torso->toRotationMatrix();
+      standing_command =
+          StandingCommand{pitch(r), -yaw(r), -std::atan2(r(2, 1), r(2, 2))};
+    }
+    if (standing_command)
+      standing_.advance(state_, walking_.feet(), walking_.heading(),
+                        *standing_command, height_target,
+                        mode_ == Mode::Transition, dt, waist_rate);
     return state_.pose;
   }
 

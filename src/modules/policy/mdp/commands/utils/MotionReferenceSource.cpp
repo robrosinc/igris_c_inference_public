@@ -485,11 +485,12 @@ public:
   ~DdsMotionSource() override { stop(); }
 
   void configureResume(std::chrono::milliseconds timeout,
-                       std::size_t frame_count) override {
+                       std::size_t frame_count, GapRecovery recovery) override {
     if (timeout.count() <= 0 || frame_count == 0 || frame_count > 512)
       throw std::runtime_error("invalid motion resume timeout/history size");
     resume_after_ = timeout;
     resume_frame_count_ = frame_count;
+    gap_recovery_ = recovery;
   }
 
   bool start() override {
@@ -575,7 +576,8 @@ private:
       ++timing_duplicates_;
       return;
     }
-    if (history_.timelineChanged(stamp)) {
+    const bool timeline_changed = history_.timelineChanged(stamp);
+    if (timeline_changed) {
       ++timing_session_changes_;
       if (stream_state_ == StreamState::RUNNING)
         ++timing_stops_;
@@ -586,16 +588,24 @@ private:
     const bool resumed = !starting && stream_state_ == StreamState::STOPPED;
     frame.sequence = stamp.frame_index;
     frame.received_at = received_at;
-    frame.stream_epoch = resumed ? ++stream_epoch_ : stream_epoch_;
-    if (resumed) {
+    const bool rebuild =
+        resumed &&
+        (timeline_changed || gap_recovery_ == GapRecovery::RebuildHistory);
+    frame.stream_epoch = rebuild ? ++stream_epoch_ : stream_epoch_;
+    if (rebuild) {
       history_.reseed(std::move(frame), received_at, stamp,
                       resume_frame_count_);
-      ++timing_resumes_;
       std::clog
           << "[Reference RESUMED #" << stream_epoch_
           << "] History rebuilt; heading will align on next policy step.\n";
     } else {
       history_.append(std::move(frame), received_at, stamp);
+    }
+    if (resumed) {
+      ++timing_resumes_;
+      if (!rebuild)
+        std::clog
+            << "[Reference RESUMED] Same session; continuing pose tracking.\n";
     }
     if (starting)
       std::clog << "[Reference STARTED] Collecting initial history.\n";
@@ -630,8 +640,9 @@ private:
         out << "none yet";
       else
         out << age << " ms ago";
-      out << " | Timeout: " << resume_after_.count() << " ms\n"
-          << "  History: "
+      if (resume_after_.count() > 0)
+        out << " | Timeout: " << resume_after_.count() << " ms";
+      out << "\n  History: "
           << (history_.ready(resume_frame_count_) ? "READY" : "WARMING")
           << " | Stored " << history_.coverageMs() << " ms | Required "
           << history_.requiredCoverageMs(resume_frame_count_) << " ms\n"
@@ -699,7 +710,8 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable ready_;
   MotionReferenceHistory history_;
-  std::chrono::milliseconds resume_after_{100};
+  GapRecovery gap_recovery_{GapRecovery::RebuildHistory};
+  std::chrono::milliseconds resume_after_{0};
   std::size_t resume_frame_count_{1};
   uint64_t stream_epoch_{0};
   mutable StreamState stream_state_{StreamState::STOPPED};

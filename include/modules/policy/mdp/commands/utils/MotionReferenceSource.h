@@ -40,7 +40,9 @@ public:
   virtual bool start() = 0;
   virtual void stop() = 0;
   virtual void reset() = 0;
-  virtual void configureResume(std::chrono::milliseconds, std::size_t) {
+  enum class GapRecovery { RebuildHistory, KeepLatestPose };
+  virtual void configureResume(std::chrono::milliseconds, std::size_t,
+                               GapRecovery) {
     throw std::runtime_error("live recovery requires a DDS motion source");
   }
   virtual bool waitUntilReady(std::size_t frame_count,

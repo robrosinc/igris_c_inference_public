@@ -274,7 +274,9 @@ public:
     }
     source_current_at_front_ = source_type == "onnx";
     if (live_source_) {
-      source_->configureResume(stale_after_, history_capacity_);
+      source_->configureResume(
+          stale_after_, history_capacity_,
+          MotionReferenceSource::GapRecovery::RebuildHistory);
     }
   }
 

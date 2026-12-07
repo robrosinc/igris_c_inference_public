@@ -86,14 +86,35 @@ void WaistIK::apply(Pose &pose, const Transform &pelvis,
                     double maxChange, RobotModel::Data *data) const {
   const auto target =
       (yawRotation(yaw(pelvis.linear())) * torso).toRotationMatrix();
-  const auto waist = solve(target.transpose() * pelvis.linear());
-  for (std::size_t i = 0; i < addresses_.size(); ++i) {
+  applyJoints(pose, pelvis, solve(target.transpose() * pelvis.linear()),
+              previous, maxChange, data);
+}
+
+void WaistIK::applyJoints(Pose &pose, const Transform &pelvis,
+                          Eigen::Vector3d waist, const Pose &previous,
+                          double maxChange, RobotModel::Data *data,
+                          std::optional<double> world_heading) const {
+  const auto setJoint = [&](int i, double goal) {
     const int address = addresses_[i];
     const double last = previous[address];
+    goal = std::clamp(goal, lower_[i], upper_[i]);
     pose[address] =
-        std::clamp(last + std::clamp(waist[i] - last, -maxChange, maxChange),
+        std::clamp(last + std::clamp(goal - last, -maxChange, maxChange),
                    lower_[i], upper_[i]);
+  };
+  setJoint(1, waist.y());
+  setJoint(2, waist.z());
+  if (world_heading) {
+    // Invert the torso-to-pelvis Z-X-Y chain using the achievable pitch and
+    // roll. The remaining joint subtracts its angle from the vertical twist.
+    const auto tilt = Eigen::Quaterniond(pelvis.linear()) *
+                      Eigen::AngleAxisd(rest_.z() - pose[addresses_[2]],
+                                        Eigen::Vector3d::UnitY()) *
+                      Eigen::AngleAxisd(rest_.y() - pose[addresses_[1]],
+                                        Eigen::Vector3d::UnitX());
+    waist.x() = rest_.x() + wrap(verticalTwist(tilt) - *world_heading);
   }
+  setJoint(0, waist.x());
   pose.head<3>().setZero();
   setQuaternion(pose, Eigen::Quaterniond::Identity());
   model_.forward(data, pose);

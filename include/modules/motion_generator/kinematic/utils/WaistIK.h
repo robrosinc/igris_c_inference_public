@@ -4,6 +4,7 @@
 #include "modules/motion_generator/kinematic/utils/RobotModel.h"
 
 #include <array>
+#include <optional>
 
 namespace igris_c_inference::kinematic {
 
@@ -17,6 +18,11 @@ public:
   double backwardPitch() const { return rest_.z() - upper_.z(); }
   double forwardPitch() const { return rest_.z() - lower_.z(); }
 
+  void applyJoints(Pose &pose, const Transform &pelvis, Eigen::Vector3d joints,
+                   const Pose &previous, double maxChange,
+                   RobotModel::Data *data,
+                   std::optional<double> world_heading = std::nullopt) const;
+  double pitchReference() const { return rest_.z(); }
   void apply(Pose &pose, const Transform &pelvis,
              const Eigen::Quaterniond &torso, const Pose &previous,
              double maxChange, RobotModel::Data *data) const;
