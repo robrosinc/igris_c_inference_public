@@ -52,7 +52,7 @@ igris_c_inference_commands:
         heading_alignment: initial
         history_order: oldest_to_newest
         history_length: 5
-        history_stride: 5
+        history_stride: 2  # 40 ms spacing. Live history ends at the latest fused frame.
         current_joint_positions:
           signal: upper_targets
           frame: current
@@ -82,9 +82,3 @@ igris_c_inference_commands:
             robot_frame: base_link
           - field: anchor_linear_velocity
           - field: anchor_angular_velocity
-          - field: body_position
-            names: [
-              base_link, Left_Hand, Right_Hand, Link_Ankle_Roll_Left, Link_Ankle_Roll_Right, Link_Elbow_Pitch_Left, Link_Elbow_Pitch_Right,
-              Link_Shoulder_Pitch_Left, Link_Shoulder_Pitch_Right, Link_Knee_Pitch_Left, Link_Knee_Pitch_Right,
-              Link_Hip_Pitch_Left, Link_Hip_Pitch_Right
-            ]

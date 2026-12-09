@@ -7,7 +7,7 @@
 
 | Use case | Input | Guide |
 | --- | --- | --- |
-| **GMT motion tracking** | Full-body motion reference over SDK DDS | [GMT user guide and release notes](docs/GMT.md) |
+| **GMT motion tracking** | Full-body motion reference over SDK DDS | [GMT v1.1.1 profile](config/gmt_v1.1.1/README.md) · [v1.1.1 guide and release notes](docs/GMT.md) |
 | **HWC walking teleop** | Joystick velocity and upper-body reference over SDK DDS | [HWC user guide](docs/HWC.md) |
 
 Both guides cover the launch command, network settings, and robot setup for
@@ -35,8 +35,8 @@ Pixi supplies ONNX Runtime, OpenSSL, Eigen, yaml-cpp, RBDL, and qpOASES.
 ## Network settings
 
 The selected `params.yaml` sets the DDS domain, namespace, and CycloneDDS
-configuration for robot traffic and motion references. The bundled profiles use
-domain `0` and namespace `igris_c_IG00`. The node's `--domain-id`, `--namespace`,
+configuration for robot traffic and motion references. The bundled GMT profiles use
+domain `0` and HWC uses domain `0`. Both use namespace `igris_c_IG00`. The node's `--domain-id`, `--namespace`,
 and `--cyclonedds-xml` flags override those settings. Use the same DDS domain
 and namespace on the robot and teleop producer.
 
@@ -48,7 +48,7 @@ teleop process. The standard robot deployment path is
 ## VR motion viewer
 
 Run the read-only viewer from this repository. Match the DDS domain and
-namespace to the publisher. The example uses the bundled profile defaults.
+namespace to the publisher. The example uses the GMT defaults.
 
 ```bash
 pixi run --locked joint-viewer -- --dds-domain-id 0 --dds-namespace igris_c_IG00

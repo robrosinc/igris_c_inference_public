@@ -47,9 +47,6 @@ igris_c_inference_actions:
         11.147099584432219, 11.147099584432219,  # LAP, RAP
         9.266743283923198, 9.266743283923198  # LAR, RAR
       ]
-      output_clip:
-        min: -100.0
-        max: 100.0
     motion_command:
       function: motion_command_action
       params:
